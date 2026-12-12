@@ -102,6 +102,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [qtyText, setQtyText] = useState<Record<string, string>>({})
   const [priceText, setPriceText] = useState<Record<string, string>>({})
+  const [costText, setCostText] = useState<Record<string, string>>({})
   const [pay, setPay] = useState<PayChoice>('EFECTIVO')
   const [result, setResult] = useState<SavedResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -126,6 +127,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
     setProposal(null)
     setQtyText({})
     setPriceText({})
+    setCostText({})
     setPay('EFECTIVO')
     setResult(null)
     setError(null)
@@ -136,9 +138,11 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
     setProposal(p)
     const qty: Record<string, string> = {}
     const price: Record<string, string> = {}
+    const cost: Record<string, string> = {}
     for (const it of p.items) {
       qty[it.key] = fmtQty(it.qty)
       if (it.unitPrice !== null) price[it.key] = it.unitPrice.toFixed(2)
+      if (it.unitCost !== null) cost[it.key] = it.unitCost.toFixed(2)
     }
     for (const c of p.counts) qty[c.key] = fmtQty(c.qty)
     for (const c of p.priceChanges) price[c.key] = c.newPrice.toFixed(2)
@@ -148,6 +152,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
     }
     setQtyText(qty)
     setPriceText(price)
+    setCostText(cost)
     setPay(p.paidWithYape ? 'YAPE' : p.paymentMethod)
     setPhase('review')
   }
@@ -270,6 +275,12 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   }
 
   /** VENTA: precio c/u escrito (o null si se deja el de la base) */
+  /** Costo de compra c/u escrito en la pantalla (opcional: null si lo dejan vacío) */
+  function costOf(it: ProposalItem) {
+    const n = parseNum(costText[it.key])
+    return n !== null && n >= 0 ? n : null
+  }
+
   function salePriceOf(it: ProposalItem) {
     const n = parseNum(priceText[it.key])
     return n !== null && n > 0 ? n : null
@@ -287,6 +298,13 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   const ready = items.filter((it) => it.status === 'ok' && it.product)
   const newOnes = items.filter((it) => it.status === 'nuevo' && it.newProduct)
   const movementItems = [...ready, ...newOnes]
+  // Datos opcionales que faltan: se pregunta, pero nunca bloquean el guardado
+  const missingCost =
+    type === 'ENTRADA'
+      ? movementItems
+          .filter((it) => costOf(it) === null)
+          .map((it) => (it.status === 'nuevo' ? it.newProduct?.name.trim() || 'el producto nuevo' : it.product!.name))
+      : []
   const badQty = movementItems.some((it) => qtyOf(it.key) === null)
   const badNew = newOnes.some((it) => (it.newProduct?.name.trim().length ?? 0) < 2 || salePriceOf(it) === null)
   const badPrice =
@@ -321,8 +339,9 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   /** Costo de 1 unidad base: el que dijo en esta entrada o el último registrado */
   function costBaseOf(product: CatalogProduct) {
     if (type === 'ENTRADA') {
-      const it = ready.find((x) => x.product?.id === product.id && x.unitCost !== null)
-      if (it && it.unitCost !== null) return it.unitCost / presentationOf(product, it.presentationId).factor
+      const it = ready.find((x) => x.product?.id === product.id && costOf(x) !== null)
+      const c = it ? costOf(it) : null
+      if (it && c !== null) return c / presentationOf(product, it.presentationId).factor
     }
     return product.lastCostBase
   }
@@ -337,6 +356,27 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       .filter((x) => x.product?.id === it.product!.id)
       .reduce((sum, x) => sum + (qtyOf(x.key) ?? 0) * presentationOf(x.product!, x.presentationId).factor, 0)
     return it.product!.stock + sign * (before + base)
+  }
+
+  function costField(it: ProposalItem) {
+    const c = costOf(it)
+    return (
+      <>
+        <label className={styles.field}>
+          <span>Costo de compra c/u (opcional)</span>
+          <input
+            className={styles.input}
+            inputMode="decimal"
+            placeholder="S/"
+            value={costText[it.key] ?? ''}
+            onChange={(e) => setCostText({ ...costText, [it.key]: e.target.value })}
+          />
+        </label>
+        {c === null && (
+          <small className={styles.askHint}>¿A cuánto lo compraste? Si no sabes, déjalo vacío y se guarda igual.</small>
+        )}
+      </>
+    )
   }
 
   async function save() {
@@ -354,7 +394,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
           },
           presentationId: null,
           qty,
-          unitCost: type === 'ENTRADA' ? it.unitCost : null,
+          unitCost: type === 'ENTRADA' ? costOf(it) : null,
           unitPrice: null,
         }
       }
@@ -364,7 +404,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
         productId: it.product!.id,
         presentationId: it.presentationId,
         qty,
-        unitCost: type === 'ENTRADA' ? it.unitCost : null,
+        unitCost: type === 'ENTRADA' ? costOf(it) : null,
         unitPrice: typed !== null && Math.abs(typed - pres.price) >= 0.005 ? typed : null,
       }
     })
@@ -630,9 +670,10 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
                       </div>
                       {price === null && <small className={styles.error}>Escribe el precio de venta.</small>}
                       {q === null && <small className={styles.error}>Escribe una cantidad mayor que cero.</small>}
-                      {type === 'ENTRADA' && it.unitCost !== null && (
+                      {type === 'ENTRADA' && costField(it)}
+                      {type === 'ENTRADA' && costOf(it) !== null && (
                         <small>
-                          Costo {money(it.unitCost)} c/u{price !== null ? ` · ${gainText(price, it.unitCost)}` : ''}
+                          Costo {money(costOf(it)!)} c/u{price !== null ? ` · ${gainText(price, costOf(it)!)}` : ''}
                         </small>
                       )}
                       {type === 'VENTA' && price !== null && <small>Subtotal {money(price * (q ?? 0))}</small>}
@@ -706,10 +747,11 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
                           : ''}
                       </small>
                     )}
-                    {type === 'ENTRADA' && it.unitCost !== null && (
+                    {type === 'ENTRADA' && costField(it)}
+                    {type === 'ENTRADA' && costOf(it) !== null && (
                       <small>
-                        Costo {money(it.unitCost)} c/u · se vende a {money(pres.price)}
-                        {it.unitCost > 0 ? ` · ganas ${money(pres.price - it.unitCost)}` : ''}
+                        Costo {money(costOf(it)!)} c/u · se vende a {money(pres.price)}
+                        {costOf(it)! > 0 ? ` · ganas ${money(pres.price - costOf(it)!)}` : ''}
                       </small>
                     )}
                     <small className={after < 0 ? styles.error : styles.unit}>
@@ -911,6 +953,16 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
             )}
             {pending.length > 0 && <p className={styles.unit}>Elige el producto correcto donde pregunto “¿Cuál es…?”.</p>}
             {notFound.length > 0 && <p className={styles.unit}>Hay productos que no encontré: regístralos como nuevos o quítalos.</p>}
+
+            {missingCost.length > 0 && (
+              <div className={styles.askBox}>
+                <strong>Me falta un dato (opcional)</strong>
+                <span>
+                  ¿A cuánto compraste {missingCost.join(', ')}? Escríbelo arriba en “Costo de compra”. Si no lo sabes,
+                  puedes guardar igual.
+                </span>
+              </div>
+            )}
 
             <div className={styles.actions}>
               <Button variant="success" size="large" disabled={!canSave} onClick={save}>
