@@ -1,6 +1,7 @@
 import { prisma } from '@web/lib/prisma'
 import type { Product, ProductPresentation } from '@web/lib/db'
 import { ProductUnit, Prisma, StockMovementType } from '@web/lib/db'
+import { inOrder, rankedProductIds } from './product-search'
 
 function normalizeProductName(name: string): string {
   return name.trim().replace(/\s+/g, ' ')
@@ -223,16 +224,19 @@ export async function searchProducts(query: SearchProductsQuery) {
     where.stock = { gt: new Prisma.Decimal(0) }
   }
 
-  if (query.search) {
-    where.OR = [
-      { sku: { contains: query.search, mode: 'insensitive' } },
-      { name: { contains: query.search, mode: 'insensitive' } },
-    ]
-  }
-
   const includePresentations = query.includePresentations ?? false
-  const take = query.limit ?? 50
-  const skip = query.offset ?? 0
+  let take = query.limit ?? 50
+  let skip = query.offset ?? 0
+
+  // Búsqueda aproximada (plurales, tildes, palabras mal escritas): se ordena
+  // por parecido y se pagina sobre esa lista.
+  let rankedIds: string[] | null = null
+  if (query.search?.trim()) {
+    rankedIds = await rankedProductIds(query.search, { ...where })
+    where.id = { in: rankedIds.slice(skip, skip + take) }
+    skip = 0
+    take = rankedIds.length
+  }
 
   const productsPromise = includePresentations
     ? prisma.product.findMany({
@@ -256,10 +260,12 @@ export async function searchProducts(query: SearchProductsQuery) {
         skip,
       })
 
-  const [products, total] = await Promise.all([
+  const [found, counted] = await Promise.all([
     productsPromise,
-    prisma.product.count({ where }),
+    rankedIds ? Promise.resolve(rankedIds.length) : prisma.product.count({ where }),
   ])
+  const products = rankedIds ? inOrder(found as Array<{ id: string }>, rankedIds) : found
+  const total = counted
 
   const serialized = products.map((product: any) => {
     const result: {
@@ -503,15 +509,21 @@ export async function suggestProducts(query: { search: string; isActive?: boolea
   if (query.isActive !== undefined) where.isActive = query.isActive
 
   const q = query.search?.trim()
+  const limit = query.limit ?? 8
   if (q) {
-    where.OR = [{ sku: { contains: q, mode: 'insensitive' } }, { name: { contains: q, mode: 'insensitive' } }]
+    const ids = (await rankedProductIds(q, { ...where })).slice(0, limit)
+    const rows = await prisma.product.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, sku: true, name: true, unit: true, isActive: true },
+    })
+    return { items: inOrder(rows, ids) }
   }
 
   const items = await prisma.product.findMany({
     where,
     select: { id: true, sku: true, name: true, unit: true, isActive: true },
     orderBy: { name: 'asc' },
-    take: query.limit ?? 8,
+    take: limit,
   })
 
   return { items }

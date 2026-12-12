@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { inOrder, rankedProductIds } from '@backend/API/product-search'
 
 /**
  * GET /api/public/productos
@@ -14,27 +15,25 @@ export async function GET(req: NextRequest) {
   const cursor = searchParams.get('cursor')
   const TAKE   = 48
 
-  const where = {
-    isActive: true,
-    ...(q && {
-      OR: [
-        { name:        { contains: q, mode: 'insensitive' as const } },
-        { sku:         { contains: q, mode: 'insensitive' as const } },
-        { description: { contains: q, mode: 'insensitive' as const } },
-      ],
-    }),
+  const select = {
+    id:          true,
+    sku:         true,
+    name:        true,
+    description: true,
+    unit:        true,
+    price:       true,
+  }
+
+  // Con búsqueda: aproximada (plurales, tildes, palabras mal escritas), ordenada por parecido
+  if (q) {
+    const ids = await rankedProductIds(q, { isActive: true }, TAKE)
+    const rows = await prisma.product.findMany({ where: { id: { in: ids } }, select })
+    return NextResponse.json({ items: inOrder(rows, ids), nextCursor: null })
   }
 
   const products = await prisma.product.findMany({
-    where,
-    select: {
-      id:          true,
-      sku:         true,
-      name:        true,
-      description: true,
-      unit:        true,
-      price:       true,
-    },
+    where: { isActive: true },
+    select,
     orderBy: { name: 'asc' },
     take: TAKE + 1,
     ...(cursor && { cursor: { id: cursor }, skip: 1 }),
