@@ -49,7 +49,8 @@ export function LoginView() {
     <div className={styles.container}>
       <div className={styles.card}>
         <div className={styles.header}>
-          <h1 className={styles.title}>🔧 Ferretería Chavalos</h1>
+          <img src="/brand/chavalos-logo.png" alt="Ferretería Chavalos" width={150} height={168} className={styles.logo} />
+          <h1 className={styles.srOnly}>Ferretería Chavalos</h1>
           <p className={styles.subtitle}>Acceso al sistema</p>
         </div>
 

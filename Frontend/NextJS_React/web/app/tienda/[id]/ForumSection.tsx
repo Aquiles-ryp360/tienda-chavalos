@@ -19,7 +19,7 @@ function timeAgo(dateStr: string): string {
   if (mins < 60)  return `hace ${mins} min`
   if (hours < 24) return `hace ${hours}h`
   if (days < 7)   return `hace ${days} días`
-  return new Date(dateStr).toLocaleDateString('es-NI', { day: 'numeric', month: 'short', year: 'numeric' })
+  return new Date(dateStr).toLocaleDateString('es-PE', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 function avatarInitials(name: string): string {
