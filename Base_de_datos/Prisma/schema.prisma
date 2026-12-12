@@ -74,6 +74,7 @@ model User {
   priceChanges PriceChange[]
   stockEntries       StockEntry[] @relation("StockEntryUser")
   voidedStockEntries StockEntry[] @relation("StockEntryVoidedBy")
+  assistantNotes     AssistantNote[]
 
   @@map("users")
 }
@@ -97,6 +98,7 @@ model Product {
   priceChanges   PriceChange[]
   forumPosts     ForumPost[]
   stockEntryItems StockEntryItem[]
+  assistantNotes  AssistantNote[]
 
   @@index([sku])
   @@index([name])
@@ -279,4 +281,26 @@ model StockEntryItem {
   @@index([entryId])
   @@index([productId])
   @@map("stock_entry_items")
+}
+
+// ========== OBSERVACIONES DEL ASISTENTE ==========
+// Lo que el asistente no pudo guardar con seguridad (unidad o precio poco claro,
+// o un cambio que pidió alguien sin permiso). Un administrador lo revisa después.
+
+model AssistantNote {
+  id         String    @id @default(cuid())
+  userId     String
+  productId  String?
+  text       String
+  rawText    String?
+  status     String    @default("PENDIENTE")
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  user    User     @relation(fields: [userId], references: [id])
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("assistant_notes")
 }

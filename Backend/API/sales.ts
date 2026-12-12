@@ -243,7 +243,7 @@ function roundDecimal(value: number | Prisma.Decimal, decimals: number = 3): Pri
  */
 export async function createSale(input: CreateSaleInput): Promise<SaleWithDetails> {
   // Validar permisos para forcePhysicalStock
-  if (input.forcePhysicalStock && input.userRole !== UserRole.ADMIN) {
+  if (input.forcePhysicalStock && input.userRole !== UserRole.ADMIN && input.userRole !== UserRole.SUPERADMIN) {
     throw new Error('Solo administrador puede usar forcePhysicalStock')
   }
 
@@ -304,13 +304,17 @@ export async function createSale(input: CreateSaleInput): Promise<SaleWithDetail
   let subtotal = new Prisma.Decimal(0)
   const tax = new Prisma.Decimal(0)
 
+  // Stock ya comprometido por las líneas anteriores de esta misma venta, por producto
+  // (por ejemplo un paquete y unidades sueltas del mismo producto)
+  const requiredByProduct = new Map<string, number>()
+
   // Procesar cada item para validar y calcular baseQty
   for (const item of input.items) {
     // Validar permiso de override de precio
-    if (item.unitPriceOverride !== undefined && input.userRole !== UserRole.ADMIN) {
+    if (item.unitPriceOverride !== undefined && !Number.isFinite(item.unitPriceOverride)) {
       throw {
-        code: 'FORBIDDEN',
-        message: 'Solo administradores pueden ajustar precios manualmente',
+        code: 'INVALID_PRICE',
+        message: 'El precio ajustado no es válido',
       }
     }
 
@@ -368,7 +372,7 @@ export async function createSale(input: CreateSaleInput): Promise<SaleWithDetail
     // Validar stock en unidad base (conversión numérica estricta para evitar comparación lexicográfica)
     if (!input.forcePhysicalStock) {
       const availableN = toNumberStrict(product.stock)
-      const requiredN = toNumberStrict(baseQty)
+      const requiredN = toNumberStrict(baseQty) + (requiredByProduct.get(product.id) ?? 0)
       
       // Log de diagnóstico (solo en desarrollo)
       if (process.env.NODE_ENV !== 'production') {
@@ -405,6 +409,11 @@ export async function createSale(input: CreateSaleInput): Promise<SaleWithDetail
         } as InsufficientStockError
       }
     }
+
+    requiredByProduct.set(
+      product.id,
+      (requiredByProduct.get(product.id) ?? 0) + toNumberStrict(baseQty)
+    )
 
     // Calcular unitPrice: usar priceOverride si existe, sino calcular
     let unitPrice: Prisma.Decimal
@@ -503,13 +512,26 @@ export async function createSale(input: CreateSaleInput): Promise<SaleWithDetail
         },
       })
 
-      // Actualizar stock (restar baseQty)
-      const previousStock = productState.stock
-      const newStock = previousStock.sub(processedItem.baseQty)
-      await tx.product.update({
+      // Restar stock de forma atómica: si dos ventas llegan a la vez, ninguna pisa a la otra
+      const updated = await tx.product.update({
         where: { id: processedItem.productId },
-        data: { stock: newStock },
+        data: { stock: { decrement: processedItem.baseQty } },
+        select: { stock: true },
       })
+      const newStock = new Prisma.Decimal(updated.stock)
+      const previousStock = newStock.add(processedItem.baseQty)
+      if (!input.forcePhysicalStock && newStock.lt(0)) {
+        throw {
+          code: 'INSUFFICIENT_STOCK',
+          productId: processedItem.productId,
+          productName: processedItem.product?.name ?? processedItem.productId,
+          available: toNumberStrict(previousStock),
+          requiredBaseQty: toNumberStrict(processedItem.baseQty),
+          soldQty: toNumberStrict(processedItem.soldQty),
+          unitBase: processedItem.product?.unit ?? '',
+          presentationId: processedItem.presentationId,
+        } as InsufficientStockError
+      }
       productState.stock = newStock
 
       // Crear movimiento de stock con nota si es override
