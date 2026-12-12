@@ -49,6 +49,7 @@ export function Header({ user }: HeaderProps) {
           <Link href="/dashboard" className={`${styles.navLink} ${isActive('/dashboard')}`}>Dashboard</Link>
           <Link href="/productos" className={`${styles.navLink} ${isActive('/productos')}`}>Productos</Link>
           <Link href="/caja" className={`${styles.navLink} ${isActive('/caja')}`}>Caja</Link>
+          <Link href="/entradas" className={`${styles.navLink} ${isActive('/entradas')}`}>Entradas</Link>
           <Link href="/ventas" className={`${styles.navLink} ${isActive('/ventas')}`}>Ventas</Link>
           <Link href="/pagos" className={`${styles.navLink} ${isActive('/pagos')}`}>Pagos</Link>
 

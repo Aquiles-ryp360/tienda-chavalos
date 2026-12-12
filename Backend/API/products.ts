@@ -1,6 +1,6 @@
 import { prisma } from '@web/lib/prisma'
 import type { Product, ProductPresentation } from '@web/lib/db'
-import { ProductUnit, Prisma } from '@web/lib/db'
+import { ProductUnit, Prisma, StockMovementType } from '@web/lib/db'
 
 function normalizeProductName(name: string): string {
   return name.trim().replace(/\s+/g, ' ')
@@ -107,6 +107,21 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
         stock: new Prisma.Decimal(input.stock),
       },
     })
+
+    // Dejar rastro del stock inicial como movimiento ENTRADA
+    if (input.stock > 0) {
+      await tx.stockMovement.create({
+        data: {
+          productId: product.id,
+          type: StockMovementType.ENTRADA,
+          quantity: new Prisma.Decimal(input.stock),
+          reference: 'ALTA',
+          notes: 'Stock inicial al crear el producto',
+          previousStock: new Prisma.Decimal(0),
+          newStock: new Prisma.Decimal(input.stock),
+        },
+      })
+    }
 
     // Crear presentación por defecto (factor 1, unit=name=product.unit, isDefault=true, isActive=true, priceOverride=null)
     await tx.productPresentation.create({
@@ -347,9 +362,38 @@ export async function updateProduct(
   if (input.stock !== undefined) data.stock = new Prisma.Decimal(input.stock)
   if (input.minStock !== undefined) data.minStock = new Prisma.Decimal(input.minStock)
 
-  return await prisma.product.update({
-    where: { id },
-    data,
+  if (input.stock === undefined) {
+    return await prisma.product.update({
+      where: { id },
+      data,
+    })
+  }
+
+  // Si cambia el stock a mano, dejar un movimiento AJUSTE con el antes y el después
+  return await prisma.$transaction(async (tx) => {
+    const current = await tx.product.findUnique({ where: { id }, select: { stock: true } })
+    const updated = await tx.product.update({
+      where: { id },
+      data,
+    })
+    if (current) {
+      const previousStock = new Prisma.Decimal(current.stock)
+      const newStock = new Prisma.Decimal(updated.stock)
+      if (!previousStock.equals(newStock)) {
+        await tx.stockMovement.create({
+          data: {
+            productId: id,
+            type: StockMovementType.AJUSTE,
+            quantity: newStock.sub(previousStock),
+            reference: 'EDICION',
+            notes: 'Ajuste manual desde Productos',
+            previousStock,
+            newStock,
+          },
+        })
+      }
+    }
+    return updated
   })
 }
 

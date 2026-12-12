@@ -1,7 +1,7 @@
 import 'server-only'
 
 export type { Sale, Product, SaleItem, StockMovement, User, ProductPresentation } from '@prisma/client'
-export { PaymentMethod, StockMovementType, UserRole, ProductUnit, Prisma } from '@prisma/client'
+export { PaymentMethod, StockMovementType, UserRole, ProductUnit, StockEntrySource, StockEntryStatus, Prisma } from '@prisma/client'
 
 // Export Decimal desde runtime para evitar errores de tipo con Prisma v6
 export { Decimal, type DecimalJsLike } from '@prisma/client/runtime/library'
