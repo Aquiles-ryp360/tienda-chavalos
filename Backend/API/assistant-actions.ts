@@ -85,6 +85,26 @@ export async function createQuickProduct(input: {
   throw new Error('No se pudo crear el producto nuevo')
 }
 
+// ── Desactivar productos ──────────────────────────────────────────────────
+
+/**
+ * "Quitar" un producto: se desactiva (deja de aparecer en Caja, Entradas y el
+ * asistente) pero su historial de ventas y entradas se conserva. Solo admin.
+ */
+export async function deactivateProducts(ids: string[]): Promise<Array<{ name: string; stock: number }>> {
+  if (!ids.length) return []
+  const unique = [...new Set(ids)]
+  return prisma.$transaction(async (tx) => {
+    const products = await tx.product.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, name: true, stock: true, isActive: true },
+    })
+    if (products.length !== unique.length) throw new Error('Producto no encontrado')
+    await tx.product.updateMany({ where: { id: { in: unique } }, data: { isActive: false } })
+    return products.map((p) => ({ name: p.name, stock: Number(p.stock) }))
+  })
+}
+
 // ── Cambio de precio ───────────────────────────────────────────────────────
 
 export interface PriceChangeInput {

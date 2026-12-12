@@ -15,20 +15,24 @@ export const dynamic = 'force-dynamic'
 /**
  * POST /api/asistente/confirmar
  * Se llama solo cuando la persona tocó "Sí, guardar". Vuelve a validar todo en
- * el servidor. Orden: productos nuevos → entrada, venta o salida → presentaciones
- * nuevas → cambios de precio → conteos → observaciones.
+ * el servidor. Un mensaje puede traer varias entradas, ventas y salidas.
+ * Orden: entradas → ventas → salidas (cada una con sus productos nuevos) →
+ * presentaciones nuevas → cambios de precio → conteos → observaciones.
+ * Si algo falla a mitad, responde 207 con lo que sí se guardó.
  *
- * Cambiar precios guardados, agregar presentaciones y contar stock: solo
- * administradores. Productos nuevos, precio distinto en una venta y
+ * Cambiar precios guardados, agregar presentaciones, contar stock y quitar
+ * (desactivar) productos: solo administradores. Productos nuevos, precio distinto en una venta y
  * observaciones: cualquier persona de la tienda.
  */
 const Unit = z.enum(['UNIDAD', 'METRO', 'LITRO', 'KILO', 'CAJA', 'PAQUETE', 'ROLLO'])
 const Id = z.string().min(1).max(50)
 const Money = z.number().positive().max(9_999_999)
 
-const ConfirmSchema = z.object({
-  type: z.enum(['ENTRADA', 'VENTA', 'SALIDA']).nullable().optional(),
-  rawText: z.string().trim().max(2000).optional(),
+const MovementType = z.enum(['ENTRADA', 'VENTA', 'SALIDA'])
+type MovementType = z.infer<typeof MovementType>
+
+const MovementSchema = z.object({
+  type: MovementType,
   items: z
     .array(
       z.object({
@@ -43,8 +47,19 @@ const ConfirmSchema = z.object({
         unitPrice: Money.nullable().optional(),
       })
     )
-    .max(50)
-    .default([]),
+    .min(1)
+    .max(50),
+  paymentMethod: z.enum(['EFECTIVO', 'TARJETA', 'TRANSFERENCIA']).optional(),
+  paidWithYape: z.boolean().optional(),
+  customerName: z.string().trim().max(100).nullable().optional(),
+  supplierName: z.string().trim().max(120).nullable().optional(),
+  reason: z.string().trim().max(200).nullable().optional(),
+})
+type Movement = z.infer<typeof MovementSchema>
+
+const ConfirmSchema = z.object({
+  rawText: z.string().trim().max(2000).optional(),
+  movements: z.array(MovementSchema).max(10).default([]),
   priceChanges: z
     .array(
       z.object({
@@ -76,14 +91,18 @@ const ConfirmSchema = z.object({
     .array(z.object({ text: z.string().trim().min(1).max(300), productId: Id.nullable().optional() }))
     .max(20)
     .default([]),
-  paymentMethod: z.enum(['EFECTIVO', 'TARJETA', 'TRANSFERENCIA']).optional(),
-  paidWithYape: z.boolean().optional(),
-  customerName: z.string().trim().max(100).nullable().optional(),
-  supplierName: z.string().trim().max(120).nullable().optional(),
-  reason: z.string().trim().max(200).nullable().optional(),
+  newProducts: z
+    .array(z.object({ name: z.string().trim().min(2).max(120), unit: Unit, price: Money }))
+    .max(10)
+    .default([]),
+  deactivations: z.array(z.object({ productId: Id })).max(10).default([]),
 })
 
 type Line = { name: string; text: string }
+type Saved = { type: MovementType; number: string; total?: number }
+
+const ORDER: Record<MovementType, number> = { ENTRADA: 0, VENTA: 1, SALIDA: 2 }
+const LABEL: Record<MovementType, string> = { ENTRADA: 'la entrada', VENTA: 'la venta', SALIDA: 'la salida' }
 
 function authStatus(message?: string) {
   if (message === 'No autenticado') return 401
@@ -117,144 +136,213 @@ export async function POST(request: NextRequest) {
     }
     const data = parsed.data
     const isAdmin = user.role === UserRole.ADMIN || user.role === UserRole.SUPERADMIN
-    const type = data.type ?? null
+    const movements = [...data.movements].sort((x, y) => ORDER[x.type] - ORDER[y.type])
+    const allItems = movements.flatMap((m) => m.items)
 
-    if (!data.items.length && !data.priceChanges.length && !data.newPresentations.length && !data.counts.length && !data.notes.length) {
+    if (
+      !allItems.length &&
+      !data.priceChanges.length &&
+      !data.newPresentations.length &&
+      !data.counts.length &&
+      !data.notes.length &&
+      !data.newProducts.length &&
+      !data.deactivations.length
+    ) {
       return NextResponse.json({ error: 'No hay nada para guardar.' }, { status: 400 })
     }
-    if (data.items.length && !type) {
-      return NextResponse.json({ error: 'Elige si es entrada, venta o salida.' }, { status: 400 })
+    if (allItems.length > 50) {
+      return NextResponse.json({ error: 'Son demasiados productos para un solo mensaje (máximo 50).' }, { status: 400 })
     }
-    if (data.items.some((i) => !i.productId && !i.newProduct)) {
+    if (allItems.some((i) => !i.productId && !i.newProduct)) {
       return NextResponse.json({ error: 'Hay un producto sin elegir.' }, { status: 400 })
     }
-    if (type === 'SALIDA' && data.items.some((i) => !i.productId)) {
-      return NextResponse.json({ error: 'Una salida solo puede ser de productos que ya existen.' }, { status: 400 })
+    for (const m of movements) {
+      if (m.type !== 'SALIDA') continue
+      if (!isAdmin) {
+        return NextResponse.json({ error: 'Solo un administrador puede sacar productos sin venta.' }, { status: 403 })
+      }
+      if (m.items.some((i) => !i.productId)) {
+        return NextResponse.json({ error: 'Una salida solo puede ser de productos que ya existen.' }, { status: 400 })
+      }
+      if (!m.reason) {
+        return NextResponse.json({ error: 'Escribe el motivo de la salida (por ejemplo: se rompió).' }, { status: 400 })
+      }
     }
-    if (data.items.length && type === 'SALIDA' && !isAdmin) {
-      return NextResponse.json({ error: 'Solo un administrador puede sacar productos sin venta.' }, { status: 403 })
-    }
-    if (data.items.length && type === 'SALIDA' && !data.reason) {
-      return NextResponse.json({ error: 'Escribe el motivo de la salida (por ejemplo: se rompió).' }, { status: 400 })
-    }
-    if (!isAdmin && (data.priceChanges.length || data.newPresentations.length || data.counts.length)) {
+    if (!isAdmin && (data.priceChanges.length || data.newPresentations.length || data.counts.length || data.deactivations.length)) {
       return NextResponse.json(
-        { error: 'Solo un administrador puede cambiar precios, presentaciones o el stock contado.' },
+        { error: 'Solo un administrador puede cambiar precios, presentaciones, el stock contado o quitar productos.' },
         { status: 403 }
+      )
+    }
+    const usedIds = new Set([
+      ...allItems.map((i) => i.productId).filter(Boolean),
+      ...data.priceChanges.map((c) => c.productId),
+      ...data.newPresentations.map((p) => p.productId),
+      ...data.counts.map((c) => c.productId),
+    ])
+    if (data.deactivations.some((d) => usedIds.has(d.productId))) {
+      return NextResponse.json(
+        { error: 'No puedes quitar un producto que estás usando en el mismo mensaje.' },
+        { status: 400 }
       )
     }
 
     const lines: Line[] = []
     const autoNotes: Array<{ text: string; productId: string | null }> = []
-    let number: string | null = null
-    let total: number | undefined
+    const saved: Saved[] = []
     let touchedProducts = false
     let touchedSales = false
 
-    // 1. Productos nuevos
-    const items: Array<{
-      productId: string
-      presentationId?: string
-      qty: number
-      unitCost?: number
-      unitPrice?: number
-    }> = []
-    for (const item of data.items) {
-      if (item.productId) {
+    async function saveMovement(m: Movement) {
+      // Productos nuevos de este movimiento
+      const items: Array<{
+        productId: string
+        presentationId?: string
+        qty: number
+        unitCost?: number
+        unitPrice?: number
+      }> = []
+      for (const item of m.items) {
+        if (item.productId) {
+          items.push({
+            productId: item.productId,
+            presentationId: item.presentationId ?? undefined,
+            qty: item.qty,
+            unitCost: item.unitCost ?? undefined,
+            unitPrice: item.unitPrice ?? undefined,
+          })
+          continue
+        }
+        const np = item.newProduct!
+        const created = await actions.createQuickProduct({
+          name: np.name,
+          unit: np.unit,
+          price: np.price,
+          initialStock: m.type === 'VENTA' ? item.qty : 0,
+        })
+        touchedProducts = true
+        if (created.created) {
+          lines.push({ name: created.name, text: `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)}` })
+          autoNotes.push({
+            text:
+              `Producto nuevo creado con el asistente: ${created.name} (${np.unit.toLowerCase()}, ${money(np.price)}). Revisar unidad, presentaciones y precio.` +
+              (m.type === 'VENTA' ? ' Se vendió sin registrar su llegada: contar el stock.' : ''),
+            productId: created.id,
+          })
+        }
         items.push({
-          productId: item.productId,
-          presentationId: item.presentationId ?? undefined,
+          productId: created.id,
           qty: item.qty,
           unitCost: item.unitCost ?? undefined,
-          unitPrice: item.unitPrice ?? undefined,
-        })
-        continue
-      }
-      const np = item.newProduct!
-      const created = await actions.createQuickProduct({
-        name: np.name,
-        unit: np.unit,
-        price: np.price,
-        initialStock: type === 'VENTA' ? item.qty : 0,
-      })
-      touchedProducts = true
-      if (created.created) {
-        lines.push({ name: created.name, text: `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)}` })
-        autoNotes.push({
-          text:
-            `Producto nuevo creado con el asistente: ${created.name} (${np.unit.toLowerCase()}, ${money(np.price)}). Revisar unidad, presentaciones y precio.` +
-            (type === 'VENTA' ? ' Se vendió sin registrar su llegada: contar el stock.' : ''),
-          productId: created.id,
+          // Si ya existía, respetar el precio que dijo en esta venta
+          unitPrice: created.created || m.type !== 'VENTA' ? undefined : np.price,
         })
       }
-      items.push({
-        productId: created.id,
-        qty: item.qty,
-        unitCost: item.unitCost ?? undefined,
-        // Si ya existía, respetar el precio que dijo en esta venta
-        unitPrice: created.created ? undefined : np.price,
-      })
+
+      if (m.type === 'ENTRADA') {
+        const entry = await entriesAPI.createEntry({
+          userId: user.id,
+          source: 'CHAT',
+          supplierName: m.supplierName || undefined,
+          rawText: data.rawText || undefined,
+          items: items.map((i) => ({
+            productId: i.productId,
+            presentationId: i.presentationId,
+            qty: i.qty,
+            unitCost: i.unitCost,
+          })),
+        })
+        const serialized = entriesAPI.serializeEntry(entry)
+        saved.push({ type: 'ENTRADA', number: serialized.entryNumber })
+        touchedProducts = true
+        for (const it of serialized.items) {
+          lines.push({
+            name: it.product.name,
+            text: `llegó +${fmt(it.baseQty)} ${it.product.unit.toLowerCase()} · ahora hay ${fmt(it.product.stock)}`,
+          })
+        }
+      } else if (m.type === 'VENTA') {
+        const sale = await salesAPI.createSale({
+          userId: user.id,
+          userRole: user.role,
+          customerName: m.customerName || undefined,
+          paymentMethod: m.paymentMethod ?? 'EFECTIVO',
+          observations: m.paidWithYape ? 'Pagó con Yape (registrada con el asistente)' : 'Registrada con el asistente',
+          items: items.map((i) => ({
+            productId: i.productId,
+            presentationId: i.presentationId,
+            soldQty: i.qty,
+            ...(i.unitPrice !== undefined
+              ? { unitPriceOverride: i.unitPrice, priceAdjustNote: 'Precio dicho en el asistente' }
+              : {}),
+          })),
+        })
+        saved.push({ type: 'VENTA', number: sale.saleNumber, total: Number(sale.total) })
+        touchedProducts = true
+        touchedSales = true
+        for (const it of sale.items) {
+          lines.push({
+            name: it.product.name,
+            text: `vendido ${fmt(Number(it.soldQty))} ${(it.presentation?.name ?? it.soldUnit).toLowerCase()} · ${money(Number(it.subtotal))}`,
+          })
+        }
+      } else {
+        const outflow = await outflowsAPI.createStockOutflow({
+          userName: user.fullName,
+          reason: m.reason!,
+          items: items.map((i) => ({ productId: i.productId, presentationId: i.presentationId, qty: i.qty })),
+        })
+        saved.push({ type: 'SALIDA', number: outflow.reference })
+        touchedProducts = true
+        for (const l of outflow.lines) {
+          lines.push({ name: l.productName, text: `salió -${fmt(l.baseQty)} ${l.unit.toLowerCase()} · ahora hay ${fmt(l.newStock)}` })
+        }
+      }
     }
 
-    // 2. Movimiento de mercadería
-    if (items.length && type === 'ENTRADA') {
-      const entry = await entriesAPI.createEntry({
-        userId: user.id,
-        source: 'CHAT',
-        supplierName: data.supplierName || undefined,
-        rawText: data.rawText || undefined,
-        items: items.map((i) => ({
-          productId: i.productId,
-          presentationId: i.presentationId,
-          qty: i.qty,
-          unitCost: i.unitCost,
-        })),
-      })
-      const serialized = entriesAPI.serializeEntry(entry)
-      number = serialized.entryNumber
-      touchedProducts = true
-      for (const it of serialized.items) {
-        lines.push({
-          name: it.product.name,
-          text: `+${fmt(it.baseQty)} ${it.product.unit.toLowerCase()} · ahora hay ${fmt(it.product.stock)}`,
-        })
+    // 1. Entradas, ventas y salidas, en ese orden (lo que llegó ya suma para vender)
+    for (let i = 0; i < movements.length; i++) {
+      try {
+        await saveMovement(movements[i])
+      } catch (error) {
+        // Nada guardado todavía: el error normal. Si ya se guardó algo, avisar qué sí y qué no.
+        if (!saved.length && !touchedProducts) throw error
+        const pending = movements.slice(i).map((m) => LABEL[m.type])
+        const reason = isInsufficientStock(error)
+          ? `no alcanza el stock de "${error.productName}"`
+          : getErrorMessage(error) || 'error inesperado'
+        console.error('Guardado parcial en /api/asistente/confirmar:', error)
+        if (touchedProducts) {
+          revalidateTag(CACHE_TAGS.productsList)
+          revalidateTag(CACHE_TAGS.dashboardSummary)
+        }
+        if (touchedSales) revalidateTag(CACHE_TAGS.salesList)
+        await actions.createNotes(autoNotes, user.id, data.rawText).catch(() => 0)
+        return NextResponse.json(
+          {
+            movements: saved,
+            lines,
+            notes: 0,
+            error: `No se guardó ${pending.join(', ')} (${reason}). Los cambios de precio, conteos y observaciones tampoco. Lo de arriba sí quedó guardado: no lo repitas.`,
+          },
+          { status: 207 }
+        )
       }
-    } else if (items.length && type === 'VENTA') {
-      const sale = await salesAPI.createSale({
-        userId: user.id,
-        userRole: user.role,
-        customerName: data.customerName || undefined,
-        paymentMethod: data.paymentMethod ?? 'EFECTIVO',
-        observations: data.paidWithYape ? 'Pagó con Yape (registrada con el asistente)' : 'Registrada con el asistente',
-        items: items.map((i) => ({
-          productId: i.productId,
-          presentationId: i.presentationId,
-          soldQty: i.qty,
-          ...(i.unitPrice !== undefined
-            ? { unitPriceOverride: i.unitPrice, priceAdjustNote: 'Precio dicho en el asistente' }
-            : {}),
-        })),
-      })
-      number = sale.saleNumber
-      total = Number(sale.total)
+    }
+
+    // 2. Productos nuevos sueltos (sin entrada ni venta)
+    for (const np of data.newProducts) {
+      const created = await actions.createQuickProduct({ name: np.name, unit: np.unit, price: np.price, initialStock: 0 })
       touchedProducts = true
-      touchedSales = true
-      for (const it of sale.items) {
-        lines.push({
-          name: it.product.name,
-          text: `${fmt(Number(it.soldQty))} ${(it.presentation?.name ?? it.soldUnit).toLowerCase()} · ${money(Number(it.subtotal))}`,
+      lines.push({
+        name: created.name,
+        text: created.created ? `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)} · stock 0` : 'ya existía, no se creó otro',
+      })
+      if (created.created) {
+        autoNotes.push({
+          text: `Producto nuevo creado con el asistente: ${created.name} (${np.unit.toLowerCase()}, ${money(np.price)}). Revisar unidad, presentaciones y stock.`,
+          productId: created.id,
         })
-      }
-    } else if (items.length && type === 'SALIDA') {
-      const outflow = await outflowsAPI.createStockOutflow({
-        userName: user.fullName,
-        reason: data.reason!,
-        items: items.map((i) => ({ productId: i.productId, presentationId: i.presentationId, qty: i.qty })),
-      })
-      number = outflow.reference
-      touchedProducts = true
-      for (const l of outflow.lines) {
-        lines.push({ name: l.productName, text: `-${fmt(l.baseQty)} ${l.unit.toLowerCase()} · ahora hay ${fmt(l.newStock)}` })
       }
     }
 
@@ -291,6 +379,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // 5b. Quitar (desactivar) productos
+    if (data.deactivations.length) {
+      const off = await actions.deactivateProducts(data.deactivations.map((d) => d.productId))
+      touchedProducts = true
+      for (const d of off) {
+        lines.push({
+          name: d.name,
+          text: `quitado del catálogo${d.stock > 0 ? ` (tenía ${fmt(d.stock)} en stock)` : ''}; el historial se guarda`,
+        })
+      }
+    }
+
     // 6. Observaciones
     const noteCount = await actions.createNotes(
       [...data.notes.map((n) => ({ text: n.text, productId: n.productId ?? null })), ...autoNotes],
@@ -304,7 +404,7 @@ export async function POST(request: NextRequest) {
     }
     if (touchedSales) revalidateTag(CACHE_TAGS.salesList)
 
-    return NextResponse.json({ type, number, total, lines, notes: noteCount }, { status: 201 })
+    return NextResponse.json({ movements: saved, lines, notes: noteCount }, { status: 201 })
   } catch (error: unknown) {
     if (isInsufficientStock(error)) {
       return NextResponse.json(
