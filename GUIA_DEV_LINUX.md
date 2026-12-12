@@ -76,7 +76,7 @@ Si no existen `.env` y `.env.local`, créalos:
 ```bash
 cat > .env << 'EOF'
 DATABASE_URL="postgresql://ferre:ferre123@localhost:5432/ferreteria?schema=public"
-SESSION_SECRET="kiles-ferreteria-dev-2026-01-15-una-clave-larga-1234567890"
+SESSION_SECRET="genera-uno-con-openssl-rand-hex-32"
 NODE_ENV="development"
 NEXT_PUBLIC_APP_NAME="Ferretería Chavalos"
 EOF
