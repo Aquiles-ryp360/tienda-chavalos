@@ -50,8 +50,8 @@ const nextConfig: NextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           // No filtrar información del referrer a dominios externos
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          // Deshabilitar APIs sensibles del navegador innecesarias
-          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
+          // Deshabilitar APIs sensibles del navegador innecesarias (micrófono solo para el asistente, en este mismo sitio)
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=(), payment=()' },
           // Forzar HTTPS por 1 año cuando se active (habilitar al poner HTTPS)
           // { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
         ],
