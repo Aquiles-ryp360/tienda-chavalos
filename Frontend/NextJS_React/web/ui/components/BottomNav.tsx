@@ -39,6 +39,11 @@ export function BottomNav({ userRole, isCartOpen = false }: BottomNavProps) {
         <span className={styles.label}>Entradas</span>
       </Link>
 
+      <Link href="/asistente" className={`${styles.navItem} ${isActive('/asistente')}`}>
+        <span className={styles.icon}>🎤</span>
+        <span className={styles.label}>Asistente</span>
+      </Link>
+
       <Link href="/ventas" className={`${styles.navItem} ${isActive('/ventas')}`}>
         <span className={styles.icon}>🧾</span>
         <span className={styles.label}>Ventas</span>

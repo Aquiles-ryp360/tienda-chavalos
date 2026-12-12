@@ -41,6 +41,8 @@ export interface CreateSaleInput {
   items: CreateSaleItem[]
   forcePhysicalStock?: boolean
   overrideNote?: string
+  /** Nota libre de la venta (por ejemplo "Pagó con Yape" desde el asistente) */
+  observations?: string
 }
 
 export interface SaleWithDetails extends Sale {
@@ -460,6 +462,7 @@ export async function createSale(input: CreateSaleInput): Promise<SaleWithDetail
         total,
         stockOverride: input.forcePhysicalStock || false,
         overrideNote: input.overrideNote || null,
+        observations: input.observations || null,
       },
     })
 
