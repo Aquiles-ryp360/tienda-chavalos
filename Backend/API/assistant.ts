@@ -80,6 +80,8 @@ export interface CatalogPresentation {
   unit: string
   factor: number
   price: number
+  /** true = tiene precio propio guardado (no sale de precio base × factor) */
+  override: boolean
   isDefault: boolean
 }
 
@@ -88,7 +90,11 @@ export interface CatalogProduct {
   sku: string
   name: string
   unit: string
+  /** precio de venta de 1 unidad base */
+  basePrice: number
   stock: number
+  /** último costo registrado en Entradas, por 1 unidad base (para mostrar la ganancia) */
+  lastCostBase: number | null
   presentations: CatalogPresentation[]
 }
 
@@ -96,24 +102,42 @@ function round2(n: number) {
   return Math.round((n + Number.EPSILON) * 100) / 100
 }
 
-export async function loadCatalog(): Promise<CatalogProduct[]> {
-  const products = await prisma.product.findMany({
-    where: { isActive: true },
-    orderBy: { name: 'asc' },
-    select: {
-      id: true,
-      sku: true,
-      name: true,
-      unit: true,
-      price: true,
-      stock: true,
-      presentations: {
-        where: { isActive: true },
-        orderBy: [{ isDefault: 'desc' }, { factorToBase: 'asc' }],
-        select: { id: true, name: true, unit: true, factorToBase: true, priceOverride: true, isDefault: true },
-      },
-    },
+async function loadLastCosts(): Promise<Map<string, number>> {
+  const rows = await prisma.stockEntryItem.findMany({
+    where: { unitCost: { not: null }, entry: { voidedAt: null } },
+    orderBy: { createdAt: 'desc' },
+    distinct: ['productId'],
+    select: { productId: true, unitCost: true, factorToBase: true },
   })
+  const map = new Map<string, number>()
+  for (const r of rows) {
+    const factor = Number(r.factorToBase) || 1
+    if (r.unitCost !== null) map.set(r.productId, Number(r.unitCost) / factor)
+  }
+  return map
+}
+
+export async function loadCatalog(): Promise<CatalogProduct[]> {
+  const [products, lastCosts] = await Promise.all([
+    prisma.product.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        unit: true,
+        price: true,
+        stock: true,
+        presentations: {
+          where: { isActive: true },
+          orderBy: [{ isDefault: 'desc' }, { factorToBase: 'asc' }],
+          select: { id: true, name: true, unit: true, factorToBase: true, priceOverride: true, isDefault: true },
+        },
+      },
+    }),
+    loadLastCosts(),
+  ])
 
   return products.map((p) => {
     const basePrice = Number(p.price)
@@ -125,19 +149,30 @@ export async function loadCatalog(): Promise<CatalogProduct[]> {
         unit: pr.unit,
         factor,
         price: round2(pr.priceOverride !== null ? Number(pr.priceOverride) : basePrice * factor),
+        override: pr.priceOverride !== null,
         isDefault: pr.isDefault,
       }
     })
     // Igual que createEntry/createSale: sin presentación por defecto se usa la unidad base
     if (!presentations.some((pr) => pr.isDefault)) {
-      presentations.unshift({ id: null, name: p.unit, unit: p.unit, factor: 1, price: round2(basePrice), isDefault: true })
+      presentations.unshift({
+        id: null,
+        name: p.unit,
+        unit: p.unit,
+        factor: 1,
+        price: round2(basePrice),
+        override: false,
+        isDefault: true,
+      })
     }
     return {
       id: p.id,
       sku: p.sku,
       name: p.name,
       unit: p.unit,
+      basePrice: round2(basePrice),
       stock: Number(p.stock),
+      lastCostBase: lastCosts.get(p.id) ?? null,
       presentations,
     }
   })
@@ -203,6 +238,10 @@ export async function transcribeAudio(audio: Blob, filename: string, catalog: Ca
 
 // ── Interpretación con IA ───────────────────────────────────────────────────
 
+const UNITS = ['UNIDAD', 'METRO', 'LITRO', 'KILO', 'CAJA', 'PAQUETE', 'ROLLO'] as const
+export type AssistantUnit = (typeof UNITS)[number]
+const unitOrNull = { anyOf: [{ type: 'string', enum: UNITS }, { type: 'null' }] }
+
 const AI_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -220,10 +259,69 @@ const AI_SCHEMA = {
           cantidad: { type: 'number' },
           candidatos: { type: 'array', items: { type: 'integer' } },
           costoUnitario: { type: ['number', 'null'] },
+          precioUnitario: { type: ['number', 'null'] },
+          precioTotal: { type: ['number', 'null'] },
+          nuevoNombre: { type: ['string', 'null'] },
+          nuevaUnidad: unitOrNull,
         },
-        required: ['dicho', 'producto', 'presentacion', 'cantidad', 'candidatos', 'costoUnitario'],
+        required: [
+          'dicho',
+          'producto',
+          'presentacion',
+          'cantidad',
+          'candidatos',
+          'costoUnitario',
+          'precioUnitario',
+          'precioTotal',
+          'nuevoNombre',
+          'nuevaUnidad',
+        ],
       },
     },
+    cambiosPrecio: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          dicho: { type: 'string' },
+          producto: { type: 'integer' },
+          presentacion: { type: ['integer', 'null'] },
+          modo: { type: 'string', enum: ['FIJO', 'MONTO', 'PORCENTAJE'] },
+          valor: { type: 'number' },
+        },
+        required: ['dicho', 'producto', 'presentacion', 'modo', 'valor'],
+      },
+    },
+    presentacionesNuevas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          producto: { type: 'integer' },
+          nombre: { type: 'string' },
+          unidad: { type: 'string', enum: UNITS },
+          cuantasBase: { type: 'number' },
+          precio: { type: ['number', 'null'] },
+        },
+        required: ['producto', 'nombre', 'unidad', 'cuantasBase', 'precio'],
+      },
+    },
+    conteos: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          producto: { type: 'integer' },
+          presentacion: { type: ['integer', 'null'] },
+          cantidad: { type: 'number' },
+        },
+        required: ['producto', 'presentacion', 'cantidad'],
+      },
+    },
+    observaciones: { type: 'array', items: { type: 'string' } },
     metodoPago: {
       anyOf: [{ type: 'string', enum: ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] }, { type: 'null' }],
     },
@@ -232,7 +330,19 @@ const AI_SCHEMA = {
     motivo: { type: ['string', 'null'] },
     pregunta: { type: ['string', 'null'] },
   },
-  required: ['tipo', 'items', 'metodoPago', 'cliente', 'proveedor', 'motivo', 'pregunta'],
+  required: [
+    'tipo',
+    'items',
+    'cambiosPrecio',
+    'presentacionesNuevas',
+    'conteos',
+    'observaciones',
+    'metodoPago',
+    'cliente',
+    'proveedor',
+    'motivo',
+    'pregunta',
+  ],
 } as const
 
 interface AiItem {
@@ -242,11 +352,41 @@ interface AiItem {
   cantidad: number
   candidatos: number[]
   costoUnitario: number | null
+  precioUnitario: number | null
+  precioTotal: number | null
+  nuevoNombre: string | null
+  nuevaUnidad: AssistantUnit | null
 }
 
-interface AiResult {
+interface AiPriceChange {
+  dicho: string
+  producto: number
+  presentacion: number | null
+  modo: 'FIJO' | 'MONTO' | 'PORCENTAJE'
+  valor: number
+}
+
+interface AiNewPresentation {
+  producto: number
+  nombre: string
+  unidad: AssistantUnit
+  cuantasBase: number
+  precio: number | null
+}
+
+interface AiCount {
+  producto: number
+  presentacion: number | null
+  cantidad: number
+}
+
+export interface AiResult {
   tipo: 'ENTRADA' | 'VENTA' | 'SALIDA' | 'NINGUNO'
   items: AiItem[]
+  cambiosPrecio: AiPriceChange[]
+  presentacionesNuevas: AiNewPresentation[]
+  conteos: AiCount[]
+  observaciones: string[]
   metodoPago: 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' | 'YAPE' | null
   cliente: string | null
   proveedor: string | null
@@ -255,9 +395,12 @@ interface AiResult {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const intOrNull = (v: unknown) => (v === null ? null : typeof v === 'number' && Number.isInteger(v) ? v : undefined)
-const numOrNull = (v: unknown) => (v === null ? null : typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const intOrNull = (v: unknown) => (v === null ? null : isInt(v) ? v : undefined)
+const numOrNull = (v: unknown) => (v === null ? null : isNum(v) ? v : undefined)
 const strOrNull = (v: unknown) => (v === null ? null : typeof v === 'string' ? v : undefined)
+const unitOf = (v: unknown) => UNITS.find((u) => u === v)
 
 /** Revisa a mano lo que devolvió la IA (aunque el formato estricto ya lo exige) */
 function parseAiResult(raw: unknown): AiResult | null {
@@ -271,15 +414,70 @@ function parseAiResult(raw: unknown): AiResult | null {
 
   const items: AiItem[] = []
   for (const it of raw.items) {
-    if (!isObj(it) || typeof it.dicho !== 'string' || typeof it.cantidad !== 'number') return null
+    if (!isObj(it) || typeof it.dicho !== 'string' || !isNum(it.cantidad)) return null
     const producto = intOrNull(it.producto)
     const presentacion = intOrNull(it.presentacion)
     const costoUnitario = numOrNull(it.costoUnitario)
-    if (producto === undefined || presentacion === undefined || costoUnitario === undefined) return null
+    const precioUnitario = numOrNull(it.precioUnitario)
+    const precioTotal = numOrNull(it.precioTotal)
+    const nuevoNombre = strOrNull(it.nuevoNombre)
+    const nuevaUnidad = it.nuevaUnidad === null ? null : unitOf(it.nuevaUnidad)
+    if (
+      producto === undefined ||
+      presentacion === undefined ||
+      costoUnitario === undefined ||
+      precioUnitario === undefined ||
+      precioTotal === undefined ||
+      nuevoNombre === undefined ||
+      nuevaUnidad === undefined
+    ) {
+      return null
+    }
     if (!Array.isArray(it.candidatos)) return null
-    const candidatos = it.candidatos.filter((c): c is number => typeof c === 'number' && Number.isInteger(c))
-    items.push({ dicho: it.dicho, producto, presentacion, cantidad: it.cantidad, candidatos, costoUnitario })
+    const candidatos = it.candidatos.filter(isInt)
+    items.push({
+      dicho: it.dicho,
+      producto,
+      presentacion,
+      cantidad: it.cantidad,
+      candidatos,
+      costoUnitario,
+      precioUnitario,
+      precioTotal,
+      nuevoNombre,
+      nuevaUnidad,
+    })
   }
+
+  const arr = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : [])
+
+  const cambiosPrecio: AiPriceChange[] = []
+  for (const c of arr(raw.cambiosPrecio, 30)) {
+    if (!isObj(c) || !isInt(c.producto) || !isNum(c.valor) || typeof c.dicho !== 'string') continue
+    const presentacion = intOrNull(c.presentacion)
+    const modo = (['FIJO', 'MONTO', 'PORCENTAJE'] as const).find((m) => m === c.modo)
+    if (presentacion === undefined || !modo) continue
+    cambiosPrecio.push({ dicho: c.dicho, producto: c.producto, presentacion, modo, valor: c.valor })
+  }
+
+  const presentacionesNuevas: AiNewPresentation[] = []
+  for (const p of arr(raw.presentacionesNuevas, 20)) {
+    if (!isObj(p) || !isInt(p.producto) || typeof p.nombre !== 'string' || !isNum(p.cuantasBase)) continue
+    const unidad = unitOf(p.unidad)
+    const precio = numOrNull(p.precio)
+    if (!unidad || precio === undefined) continue
+    presentacionesNuevas.push({ producto: p.producto, nombre: p.nombre, unidad, cuantasBase: p.cuantasBase, precio })
+  }
+
+  const conteos: AiCount[] = []
+  for (const c of arr(raw.conteos, 30)) {
+    if (!isObj(c) || !isInt(c.producto) || !isNum(c.cantidad)) continue
+    const presentacion = intOrNull(c.presentacion)
+    if (presentacion === undefined) continue
+    conteos.push({ producto: c.producto, presentacion, cantidad: c.cantidad })
+  }
+
+  const observaciones = arr(raw.observaciones, 10).filter((o): o is string => typeof o === 'string')
 
   const cliente = strOrNull(raw.cliente)
   const proveedor = strOrNull(raw.proveedor)
@@ -287,29 +485,46 @@ function parseAiResult(raw: unknown): AiResult | null {
   const pregunta = strOrNull(raw.pregunta)
   if (cliente === undefined || proveedor === undefined || motivo === undefined || pregunta === undefined) return null
 
-  return { tipo, items, metodoPago, cliente, proveedor, motivo, pregunta }
+  return {
+    tipo,
+    items,
+    cambiosPrecio,
+    presentacionesNuevas,
+    conteos,
+    observaciones,
+    metodoPago,
+    cliente,
+    proveedor,
+    motivo,
+    pregunta,
+  }
 }
 
-
-const SYSTEM_PROMPT = `Eres el asistente de inventario de la Ferretería Chavalos, en Puno, Perú.
-La dueña te dicta o escribe una de estas tres cosas:
+const SYSTEM_PROMPT = `Eres el asistente de inventario de la Ferretería Chavalos, en Limbani, Puno, Perú.
+La dueña te dicta o escribe lo que pasó en la tienda. Puede ser uno de estos movimientos:
 - ENTRADA: mercadería que llegó a la tienda (compras, "me llegó", "trajeron", "ingresó").
 - VENTA: algo que vendió ("vendí", "se llevaron", "me compraron").
 - SALIDA: algo que salió SIN venderse (se rompió, se perdió, se venció, se usó en casa, se regaló).
+Además, en el mismo mensaje (o solo eso) puede pedir cambiar precios, agregar una forma de venta (presentación), decir cuánto hay contado o crear un producto nuevo.
 
-Lee TODO el mensaje y entiéndelo con sentido común: puede venir de un dictado por voz con errores, palabras mal escritas, plurales, diminutivos y forma de hablar peruana ("una docena" = 12, "media docena" = 6, "un ciento" = 100, "medio kilo" = 0.5).
+Lee TODO el mensaje y entiéndelo con sentido común: puede venir de un dictado por voz con errores, palabras mal escritas, plurales, diminutivos y forma de hablar peruana ("una docena" = 12, "media docena" = 6, "un ciento" = 100, "medio kilo" = 0.5, "un sol" = 1). En la tienda las medidas son aproximadas y a criterio.
 
 Reglas:
-1. Usa SOLO productos del catálogo. Por cada producto mencionado devuelve un item con "producto" = su número (#) y "dicho" = las palabras que dijo para ese producto.
-2. Cada producto lleva su unidad base entre paréntesis y sus presentaciones como [n]nombre=cuántas unidades base trae. "presentacion" es el número n de la que mencionó (paquete, caja, rollo, unidad, kilo...). Si no lo dice, usa la marcada con *.
+1. Usa productos del catálogo. Por cada producto del movimiento devuelve un item con "producto" = su número (#) y "dicho" = las palabras que dijo para ese producto.
+2. Cada producto lleva su unidad base entre paréntesis y sus presentaciones como [n]nombre=cuántas unidades base trae. "presentacion" es el número n de la que mencionó (paquete, caja, rollo, unidad, kilo, par...). Si no lo dice, usa la marcada con *. Las presentaciones comparten el mismo stock.
 3. "cantidad" es cuántas de ESA presentación (si dijo "2 paquetes", cantidad 2 con la presentación paquete). Si no dijo cantidad, pon 1.
 4. Si dudas entre dos o más productos parecidos, pon "producto" null y en "candidatos" los números de los posibles (máximo 4), y explica en "pregunta" qué necesitas saber.
-5. Si algo no se parece a ningún producto del catálogo, pon "producto" null y "candidatos" vacío.
-6. Nunca inventes precios de venta. "costoUnitario" es solo para ENTRADA cuando dice cuánto le costó cada unidad de la presentación; si no lo dice, null.
-7. "metodoPago" solo para VENTA: EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE). Si no lo dice, null.
-8. "cliente" (VENTA) y "proveedor" (ENTRADA) solo si los nombra; si no, null. "motivo" (SALIDA) en pocas palabras; si no lo dice, null.
-9. Si el mensaje no es ninguna de las tres cosas, tipo NINGUNO, items vacío y en "pregunta" una frase corta y amable.
-10. "pregunta" va en español sencillo y cálido, en una sola frase; si todo está claro, null.`
+5. Si algo no está en el catálogo: si dice claramente que es nuevo o lo está registrando por primera vez, o si es una VENTA o ENTRADA de algo que no existe, pon "producto" null, "candidatos" vacío, "nuevoNombre" = nombre corto y claro con su medida (ej. "Clavo de cemento 2 pulgadas") y "nuevaUnidad" = la unidad base más pequeña con que se vende (UNIDAD, METRO, LITRO, KILO...). Si no, deja "nuevoNombre" y "nuevaUnidad" en null.
+6. "costoUnitario" es solo para ENTRADA: cuánto le costó CADA unidad de la presentación ("compré a 20" = 20). Si dice el costo total de varias, divídelo entre la cantidad. Si no lo dice, null.
+7. Precio de venta en una VENTA: si dice a cuánto vendió, "precioUnitario" es el precio de CADA unidad de la presentación, o "precioTotal" si dijo el precio de todo junto ("4 clavos a 2 soles" = precioTotal 2; "3 cintas a 12 cada una" = precioUnitario 12). Pon solo uno de los dos; si no dice precio, ambos null. Para ENTRADA o SALIDA ambos null.
+8. "cambiosPrecio": solo cuando pide cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (nuevo precio exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la presentación cuyo precio cambia, o null para la marcada con *. El precio de compra NO es un cambio de precio: va en costoUnitario. Si no queda claro si habla del precio de compra o de venta, no lo pongas y pregunta.
+9. "presentacionesNuevas": solo si pide vender un producto existente en otra forma que no está en su lista ("también véndelo por caja de 25 kilos a 180"). "cuantasBase" = cuántas unidades base trae; "precio" = precio de esa presentación o null.
+10. "conteos": cuando dice cuánto HAY en total en la tienda ("conté 30 cintas", "quedan 2 rollos"). "cantidad" en la presentación indicada (null = la marcada con *). Contar no es una entrada ni una venta.
+11. "observaciones": anota en frases cortas lo que no quede claro para revisarlo después: unidades o precios raros ("vendió 4 clavos de cemento a 2 soles, revisar si se venden por unidad"), un producto nuevo con medida dudosa, o una cantidad aproximada. Si todo está claro, lista vacía.
+12. "metodoPago" solo para VENTA: EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE). Si no lo dice, null.
+13. "cliente" (VENTA) y "proveedor" (ENTRADA) solo si los nombra; si no, null. "motivo" (SALIDA) en pocas palabras; si no lo dice, null.
+14. Si no hay movimiento de mercadería, "tipo" NINGUNO e items vacío (puede haber cambios de precio, conteos o presentaciones nuevas). Si no entiendes nada, en "pregunta" una frase corta y amable.
+15. "pregunta" va en español sencillo y cálido, en una sola frase; si todo está claro, null.`
 
 export async function interpretText(text: string, catalog: CatalogProduct[]): Promise<AiResult> {
   const key = groqKey()
@@ -326,7 +541,7 @@ export async function interpretText(text: string, catalog: CatalogProduct[]): Pr
       json_schema: { name: 'movimiento_inventario', strict: true, schema: AI_SCHEMA },
     },
     reasoning_effort: 'low',
-    max_completion_tokens: 2500,
+    max_completion_tokens: 3000,
   }
 
   const res = await fetch(`${GROQ_BASE}/chat/completions`, {
@@ -358,17 +573,60 @@ export async function interpretText(text: string, catalog: CatalogProduct[]): Pr
 export interface ProposalItem {
   key: string
   said: string
-  status: 'ok' | 'elegir' | 'no_encontrado'
+  status: 'ok' | 'elegir' | 'no_encontrado' | 'nuevo'
   product: CatalogProduct | null
   presentationId: string | null
   qty: number
   unitCost: number | null
+  /** VENTA: precio que dijo por cada unidad de la presentación (null = el de la base) */
+  unitPrice: number | null
   candidates: CatalogProduct[]
+  /** Producto que no existe y se creará al confirmar */
+  newProduct: { name: string; unit: AssistantUnit } | null
+}
+
+export interface ProposalPriceChange {
+  key: string
+  said: string
+  product: CatalogProduct
+  /** null = precio base del producto; si no, la presentación que tendrá precio propio */
+  presentationId: string | null
+  targetName: string
+  /** cuántas unidades base trae lo que cambia de precio (para la ganancia) */
+  targetFactor: number
+  oldPrice: number
+  newPrice: number
+}
+
+export interface ProposalNewPresentation {
+  key: string
+  product: CatalogProduct
+  name: string
+  unit: AssistantUnit
+  factor: number
+  price: number | null
+}
+
+export interface ProposalCount {
+  key: string
+  product: CatalogProduct
+  presentationId: string | null
+  qty: number
+}
+
+export interface ProposalNote {
+  key: string
+  text: string
+  productId: string | null
 }
 
 export interface Proposal {
   type: AssistantType | null
   items: ProposalItem[]
+  priceChanges: ProposalPriceChange[]
+  newPresentations: ProposalNewPresentation[]
+  counts: ProposalCount[]
+  notes: ProposalNote[]
   paymentMethod: AssistantPayment
   paidWithYape: boolean
   customerName: string | null
@@ -377,8 +635,8 @@ export interface Proposal {
   question: string | null
 }
 
-function defaultPresentationId(product: CatalogProduct): string | null {
-  return (product.presentations.find((p) => p.isDefault) ?? product.presentations[0])?.id ?? null
+function defaultPresentation(product: CatalogProduct): CatalogPresentation {
+  return product.presentations.find((p) => p.isDefault) ?? product.presentations[0]
 }
 
 function clean(value: string | null, max: number): string | null {
@@ -386,29 +644,63 @@ function clean(value: string | null, max: number): string | null {
   return v ? v.slice(0, max) : null
 }
 
-export function buildProposal(ai: AiResult, catalog: CatalogProduct[]): Proposal {
+function presentationAt(product: CatalogProduct, n: number | null): CatalogPresentation {
+  return n !== null && n >= 1 && n <= product.presentations.length
+    ? product.presentations[n - 1]
+    : defaultPresentation(product)
+}
+
+/**
+ * Qué precio cambia: el precio base si es la unidad base (factor 1 sin precio propio);
+ * si no, la presentación pasa a tener precio propio.
+ */
+export function priceTarget(product: CatalogProduct, pres: CatalogPresentation) {
+  if (pres.id === null || (pres.factor === 1 && !pres.override)) {
+    return { presentationId: null, name: product.unit, factor: 1, oldPrice: product.basePrice }
+  }
+  return { presentationId: pres.id, name: pres.name, factor: pres.factor, oldPrice: pres.price }
+}
+
+function money(n: number) {
+  return `S/ ${n.toFixed(2)}`
+}
+
+/**
+ * Arma lo que se mostrará para confirmar. Precios y stock salen de la base.
+ * Si la persona no es administradora, los cambios que solo hace un
+ * administrador (precio guardado, presentación nueva, conteo) se convierten en
+ * observaciones para revisarlas después.
+ */
+export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage: boolean): Proposal {
   const byNumber = (n: number | null) => (n !== null && n >= 1 && n <= catalog.length ? catalog[n - 1] : null)
+  const notes: ProposalNote[] = []
+  const addNote = (text: string, productId: string | null) => {
+    const t = text.trim().slice(0, 300)
+    if (t) notes.push({ key: `n${notes.length}`, text: t, productId })
+  }
 
   const items: ProposalItem[] = ai.items.map((it, index) => {
     const product = byNumber(it.producto)
     const qty = Number.isFinite(it.cantidad) && it.cantidad > 0 ? Math.round(it.cantidad * 1000) / 1000 : 1
     const unitCost = it.costoUnitario !== null && it.costoUnitario >= 0 ? round2(it.costoUnitario) : null
+    let unitPrice: number | null = null
+    if (ai.tipo === 'VENTA') {
+      if (it.precioUnitario !== null && it.precioUnitario > 0) unitPrice = round2(it.precioUnitario)
+      else if (it.precioTotal !== null && it.precioTotal > 0) unitPrice = round2(it.precioTotal / qty)
+    }
+    const base = {
+      key: `i${index}`,
+      said: it.dicho.slice(0, 120),
+      qty,
+      unitCost,
+      unitPrice,
+    }
 
     if (product) {
-      const pres =
-        it.presentacion !== null && it.presentacion >= 1 && it.presentacion <= product.presentations.length
-          ? product.presentations[it.presentacion - 1]
-          : null
-      return {
-        key: `i${index}`,
-        said: it.dicho.slice(0, 120),
-        status: 'ok',
-        product,
-        presentationId: pres ? pres.id : defaultPresentationId(product),
-        qty,
-        unitCost,
-        candidates: [],
-      }
+      const pres = presentationAt(product, it.presentacion)
+      // Si dijo el mismo precio que ya tiene, no es un precio distinto
+      if (unitPrice !== null && Math.abs(unitPrice - pres.price) < 0.005) base.unitPrice = null
+      return { ...base, status: 'ok', product, presentationId: pres.id, candidates: [], newProduct: null }
     }
 
     const seen = new Set<string>()
@@ -421,17 +713,100 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[]): Proposal
       })
       .slice(0, 4)
 
+    const newName = clean(it.nuevoNombre, 80)
+    if (!candidates.length && newName && ai.tipo !== 'SALIDA') {
+      return {
+        ...base,
+        status: 'nuevo',
+        product: null,
+        presentationId: null,
+        candidates: [],
+        newProduct: { name: newName, unit: it.nuevaUnidad ?? 'UNIDAD' },
+      }
+    }
+
     return {
-      key: `i${index}`,
-      said: it.dicho.slice(0, 120),
+      ...base,
       status: candidates.length ? 'elegir' : 'no_encontrado',
       product: null,
       presentationId: null,
-      qty,
-      unitCost,
       candidates,
+      newProduct: null,
     }
   })
+
+  const priceChanges: ProposalPriceChange[] = []
+  ai.cambiosPrecio.forEach((c, index) => {
+    const product = byNumber(c.producto)
+    if (!product) return
+    const target = priceTarget(product, presentationAt(product, c.presentacion))
+    const raw =
+      c.modo === 'FIJO'
+        ? c.valor
+        : c.modo === 'MONTO'
+          ? target.oldPrice + c.valor
+          : target.oldPrice * (1 + c.valor / 100)
+    const newPrice = round2(raw)
+    if (!(newPrice > 0) || Math.abs(newPrice - target.oldPrice) < 0.005) return
+    if (!canManage) {
+      addNote(
+        `Pidió cambiar el precio de ${product.name} (${target.name.toLowerCase()}) de ${money(target.oldPrice)} a ${money(newPrice)}: "${c.dicho.slice(0, 120)}"`,
+        product.id
+      )
+      return
+    }
+    priceChanges.push({
+      key: `p${index}`,
+      said: c.dicho.slice(0, 120),
+      product,
+      presentationId: target.presentationId,
+      targetName: target.name,
+      targetFactor: target.factor,
+      oldPrice: target.oldPrice,
+      newPrice,
+    })
+  })
+
+  const newPresentations: ProposalNewPresentation[] = []
+  ai.presentacionesNuevas.forEach((p, index) => {
+    const product = byNumber(p.producto)
+    const name = p.nombre.trim().toUpperCase().slice(0, 40)
+    if (!product || !name || !(p.cuantasBase > 0)) return
+    if (product.presentations.some((pr) => pr.name.toUpperCase() === name)) return
+    const price = p.precio !== null && p.precio > 0 ? round2(p.precio) : null
+    if (!canManage) {
+      addNote(
+        `Pidió vender ${product.name} también por ${name.toLowerCase()} de ${fmtNum(p.cuantasBase)} ${product.unit.toLowerCase()}${price !== null ? ` a ${money(price)}` : ''}`,
+        product.id
+      )
+      return
+    }
+    newPresentations.push({
+      key: `r${index}`,
+      product,
+      name,
+      unit: p.unidad,
+      factor: Math.round(p.cuantasBase * 1000) / 1000,
+      price,
+    })
+  })
+
+  const counts: ProposalCount[] = []
+  ai.conteos.forEach((c, index) => {
+    const product = byNumber(c.producto)
+    if (!product || !(c.cantidad >= 0)) return
+    const pres = presentationAt(product, c.presentacion)
+    if (!canManage) {
+      addNote(
+        `Contó ${fmtNum(c.cantidad)} ${pres.name.toLowerCase()} de ${product.name} (el sistema dice ${fmtNum(product.stock)} ${product.unit.toLowerCase()})`,
+        product.id
+      )
+      return
+    }
+    counts.push({ key: `c${index}`, product, presentationId: pres.id, qty: Math.round(c.cantidad * 1000) / 1000 })
+  })
+
+  for (const o of ai.observaciones) addNote(o, null)
 
   const paidWithYape = ai.metodoPago === 'YAPE'
   const paymentMethod: AssistantPayment =
@@ -444,6 +819,10 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[]): Proposal
   return {
     type: ai.tipo === 'NINGUNO' ? null : ai.tipo,
     items,
+    priceChanges,
+    newPresentations,
+    counts,
+    notes,
     paymentMethod,
     paidWithYape,
     customerName: clean(ai.cliente, 100),

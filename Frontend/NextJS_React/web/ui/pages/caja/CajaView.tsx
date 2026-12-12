@@ -866,7 +866,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
   }
 
   const renderGlobalDiscountActions = () => {
-    if (user.role !== 'ADMIN') return null
+    if (user.role !== 'ADMIN' && user.role !== 'SUPERADMIN') return null
 
     return (
       <div className={styles.globalDiscountActions}>
@@ -1061,7 +1061,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
                 Requiere: {insufficientStockError.requiredBaseQty} {insufficientStockError.unitBase}
               </p>
 
-              {user.role === 'ADMIN' && (
+              {(user.role === 'ADMIN' || user.role === 'SUPERADMIN') && (
                 <>
                   <p className={styles.infoText}>
                     Como administrador, puedes confirmar esta venta igualmente (stock físico sí había).
@@ -1091,7 +1091,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
               >
                 Cancelar
               </Button>
-              {user.role === 'ADMIN' && (
+              {(user.role === 'ADMIN' || user.role === 'SUPERADMIN') && (
                 <Button
                   variant="success"
                   disabled={isSubmitting}
@@ -1401,7 +1401,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
                                       </>
                                     )}
                                     <span className={styles.priceUnit}>{formatMoneyPEN(unitPrice)}/{unit}</span>
-                                    {user.role === 'ADMIN' && (
+                                    {(
                                       <div className={styles.adminActions}>
                                         {!item.priceAdjusted ? (
                                           <button

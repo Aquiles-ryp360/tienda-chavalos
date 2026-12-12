@@ -1,24 +1,33 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
-import type { CatalogProduct, Proposal, ProposalItem, AssistantType } from '@backend/API/assistant'
+import type {
+  AssistantType,
+  AssistantUnit,
+  CatalogProduct,
+  Proposal,
+  ProposalItem,
+} from '@backend/API/assistant'
 import styles from './asistente.module.css'
 
 interface AsistenteViewProps {
   user: { fullName: string; role: string }
   hasKey: boolean
+  pendingNotes: number
 }
 
 type Phase = 'idle' | 'recording' | 'thinking' | 'review' | 'saving' | 'done'
 type PayChoice = 'EFECTIVO' | 'YAPE' | 'TARJETA' | 'TRANSFERENCIA'
 
 interface SavedResult {
-  type: AssistantType
-  number: string
+  type: AssistantType | null
+  number: string | null
   total?: number
+  notes?: number
   lines: { name: string; text: string }[]
 }
 
@@ -36,12 +45,19 @@ const SAVED_LABEL: Record<AssistantType, string> = {
   SALIDA: 'Listo, guardé la salida',
 }
 
+const UNIT_OPTIONS: AssistantUnit[] = ['UNIDAD', 'METRO', 'KILO', 'LITRO', 'PAQUETE', 'CAJA', 'ROLLO']
+
 function fmtQty(n: number) {
   return Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')
 }
 
 function money(n: number) {
   return `S/ ${n.toFixed(2)}`
+}
+
+function parseNum(text: string | undefined) {
+  const n = Number((text ?? '').trim().replace(',', '.'))
+  return text !== undefined && text.trim() !== '' && Number.isFinite(n) ? n : null
 }
 
 function pickMimeType(): string {
@@ -56,18 +72,37 @@ function extensionFor(type: string) {
   return 'webm'
 }
 
-function presentationOf(item: ProposalItem) {
-  if (!item.product) return null
-  return item.product.presentations.find((p) => p.id === item.presentationId) ?? item.product.presentations[0]
+function presentationOf(product: CatalogProduct, presentationId: string | null) {
+  return product.presentations.find((p) => p.id === presentationId) ?? product.presentations[0]
 }
 
-export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
+/** "235 metro (2 rollo 100 m y 35 metro)": el stock en la unidad base y en la presentación más grande */
+function stockText(product: CatalogProduct, stock: number) {
+  const unit = product.unit.toLowerCase()
+  const big = product.presentations.filter((p) => p.factor > 1).sort((a, b) => b.factor - a.factor)[0]
+  const plain = `${fmtQty(stock)} ${unit}`
+  if (!big || stock < big.factor) return plain
+  const whole = Math.floor(stock / big.factor + 1e-9)
+  const rest = Math.round((stock - whole * big.factor) * 1000) / 1000
+  return `${plain} (${whole} ${big.name.toLowerCase()}${rest > 0 ? ` y ${fmtQty(rest)} ${unit}` : ''})`
+}
+
+function gainText(price: number, cost: number | null) {
+  if (cost === null || !(cost > 0)) return null
+  const gain = price - cost
+  const pct = Math.round((gain / cost) * 100)
+  return `costo ${money(cost)} · ganas ${money(gain)} (${pct}%)`
+}
+
+export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps) {
   const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
   const [phase, setPhase] = useState<Phase>('idle')
   const [text, setText] = useState('')
   const [transcript, setTranscript] = useState('')
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [qtyText, setQtyText] = useState<Record<string, string>>({})
+  const [priceText, setPriceText] = useState<Record<string, string>>({})
+  const [costText, setCostText] = useState<Record<string, string>>({})
   const [pay, setPay] = useState<PayChoice>('EFECTIVO')
   const [result, setResult] = useState<SavedResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -91,6 +126,8 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
     setTranscript('')
     setProposal(null)
     setQtyText({})
+    setPriceText({})
+    setCostText({})
     setPay('EFECTIVO')
     setResult(null)
     setError(null)
@@ -99,7 +136,23 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
   function loadProposal(p: Proposal, heard: string) {
     setTranscript(heard)
     setProposal(p)
-    setQtyText(Object.fromEntries(p.items.map((it) => [it.key, fmtQty(it.qty)])))
+    const qty: Record<string, string> = {}
+    const price: Record<string, string> = {}
+    const cost: Record<string, string> = {}
+    for (const it of p.items) {
+      qty[it.key] = fmtQty(it.qty)
+      if (it.unitPrice !== null) price[it.key] = it.unitPrice.toFixed(2)
+      if (it.unitCost !== null) cost[it.key] = it.unitCost.toFixed(2)
+    }
+    for (const c of p.counts) qty[c.key] = fmtQty(c.qty)
+    for (const c of p.priceChanges) price[c.key] = c.newPrice.toFixed(2)
+    for (const r of p.newPresentations) {
+      qty[r.key] = fmtQty(r.factor)
+      if (r.price !== null) price[r.key] = r.price.toFixed(2)
+    }
+    setQtyText(qty)
+    setPriceText(price)
+    setCostText(cost)
     setPay(p.paidWithYape ? 'YAPE' : p.paymentMethod)
     setPhase('review')
   }
@@ -125,6 +178,13 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
       setError('No hay conexión. Revisa el internet e intenta de nuevo.')
       setPhase('idle')
     }
+  }
+
+  function reinterpret() {
+    const t = transcript.trim()
+    if (!t) return
+    setText(t)
+    void interpret({ text: t })
   }
 
   async function startRecording() {
@@ -188,34 +248,197 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
     updateItem(item.key, { product, status: 'ok', candidates: [], presentationId: def?.id ?? null })
   }
 
-  function removeItem(key: string) {
-    setProposal((p) => (p ? { ...p, items: p.items.filter((it) => it.key !== key) } : p))
+  function makeNew(item: ProposalItem) {
+    updateItem(item.key, {
+      status: 'nuevo',
+      candidates: [],
+      newProduct: { name: item.newProduct?.name ?? item.said, unit: item.newProduct?.unit ?? 'UNIDAD' },
+    })
   }
 
-  function qtyOf(item: ProposalItem) {
-    const n = Number((qtyText[item.key] ?? '').replace(',', '.'))
-    return Number.isFinite(n) && n > 0 ? n : null
+  function removeFrom(list: 'items' | 'priceChanges' | 'newPresentations' | 'counts' | 'notes', key: string) {
+    setProposal((p) => {
+      if (!p) return p
+      const next = { ...p }
+      if (list === 'items') next.items = p.items.filter((x) => x.key !== key)
+      if (list === 'priceChanges') next.priceChanges = p.priceChanges.filter((x) => x.key !== key)
+      if (list === 'newPresentations') next.newPresentations = p.newPresentations.filter((x) => x.key !== key)
+      if (list === 'counts') next.counts = p.counts.filter((x) => x.key !== key)
+      if (list === 'notes') next.notes = p.notes.filter((x) => x.key !== key)
+      return next
+    })
+  }
+
+  function qtyOf(key: string) {
+    const n = parseNum(qtyText[key])
+    return n !== null && n > 0 ? n : null
+  }
+
+  /** VENTA: precio c/u escrito (o null si se deja el de la base) */
+  /** Costo de compra c/u escrito en la pantalla (opcional: null si lo dejan vacío) */
+  function costOf(it: ProposalItem) {
+    const n = parseNum(costText[it.key])
+    return n !== null && n >= 0 ? n : null
+  }
+
+  function salePriceOf(it: ProposalItem) {
+    const n = parseNum(priceText[it.key])
+    return n !== null && n > 0 ? n : null
+  }
+
+  // ── Cálculos para la revisión ────────────────────────────────────────────
+  const type = proposal?.type ?? null
+  const items = proposal?.items ?? []
+  const priceChanges = proposal?.priceChanges ?? []
+  const newPresentations = proposal?.newPresentations ?? []
+  const counts = proposal?.counts ?? []
+  const notes = proposal?.notes ?? []
+  const pending = items.filter((it) => it.status === 'elegir')
+  const notFound = items.filter((it) => it.status === 'no_encontrado')
+  const ready = items.filter((it) => it.status === 'ok' && it.product)
+  const newOnes = items.filter((it) => it.status === 'nuevo' && it.newProduct)
+  const movementItems = [...ready, ...newOnes]
+  // Datos opcionales que faltan: se pregunta, pero nunca bloquean el guardado
+  const missingCost =
+    type === 'ENTRADA'
+      ? movementItems
+          .filter((it) => costOf(it) === null)
+          .map((it) => (it.status === 'nuevo' ? it.newProduct?.name.trim() || 'el producto nuevo' : it.product!.name))
+      : []
+  const badQty = movementItems.some((it) => qtyOf(it.key) === null)
+  const badNew = newOnes.some((it) => (it.newProduct?.name.trim().length ?? 0) < 2 || salePriceOf(it) === null)
+  const badPrice =
+    priceChanges.some((c) => !((parseNum(priceText[c.key]) ?? 0) > 0)) ||
+    newPresentations.some((r) => qtyOf(r.key) === null) ||
+    counts.some((c) => parseNum(qtyText[c.key]) === null || (parseNum(qtyText[c.key]) ?? -1) < 0)
+  const missingReason = type === 'SALIDA' && movementItems.length > 0 && !proposal?.reason?.trim()
+
+  function linePrice(it: ProposalItem) {
+    if (!it.product) return salePriceOf(it) ?? 0
+    return salePriceOf(it) ?? presentationOf(it.product, it.presentationId).price
+  }
+  const total = movementItems.reduce((sum, it) => sum + linePrice(it) * (qtyOf(it.key) ?? 0), 0)
+
+  const hasMovement = movementItems.length > 0
+  const hasActions = priceChanges.length + newPresentations.length + counts.length + notes.length > 0
+  const movementOk =
+    !hasMovement ||
+    (!!type &&
+      !badQty &&
+      !badNew &&
+      !missingReason &&
+      (type !== 'SALIDA' || (isAdmin && newOnes.length === 0)))
+  const canSave =
+    phase === 'review' &&
+    (hasMovement || hasActions) &&
+    pending.length === 0 &&
+    notFound.length === 0 &&
+    movementOk &&
+    !badPrice
+
+  /** Costo de 1 unidad base: el que dijo en esta entrada o el último registrado */
+  function costBaseOf(product: CatalogProduct) {
+    if (type === 'ENTRADA') {
+      const it = ready.find((x) => x.product?.id === product.id && costOf(x) !== null)
+      const c = it ? costOf(it) : null
+      if (it && c !== null) return c / presentationOf(product, it.presentationId).factor
+    }
+    return product.lastCostBase
+  }
+
+  function stockAfter(it: ProposalItem) {
+    const pres = presentationOf(it.product!, it.presentationId)
+    const base = (qtyOf(it.key) ?? 0) * pres.factor
+    const sign = type === 'ENTRADA' ? 1 : -1
+    // Varias líneas del mismo producto restan del mismo stock
+    const before = ready
+      .slice(0, ready.findIndex((x) => x.key === it.key))
+      .filter((x) => x.product?.id === it.product!.id)
+      .reduce((sum, x) => sum + (qtyOf(x.key) ?? 0) * presentationOf(x.product!, x.presentationId).factor, 0)
+    return it.product!.stock + sign * (before + base)
+  }
+
+  function costField(it: ProposalItem) {
+    const c = costOf(it)
+    return (
+      <>
+        <label className={styles.field}>
+          <span>Costo de compra c/u (opcional)</span>
+          <input
+            className={styles.input}
+            inputMode="decimal"
+            placeholder="S/"
+            value={costText[it.key] ?? ''}
+            onChange={(e) => setCostText({ ...costText, [it.key]: e.target.value })}
+          />
+        </label>
+        {c === null && (
+          <small className={styles.askHint}>¿A cuánto lo compraste? Si no sabes, déjalo vacío y se guarda igual.</small>
+        )}
+      </>
+    )
   }
 
   async function save() {
-    if (!proposal?.type) return
+    if (!proposal) return
     setError(null)
-    const ready = proposal.items.filter((it) => it.status === 'ok' && it.product)
-    const items = ready.map((it) => ({
-      productId: it.product!.id,
-      presentationId: it.presentationId,
-      qty: qtyOf(it)!,
-      unitCost: proposal.type === 'ENTRADA' ? it.unitCost : null,
-    }))
+    const payloadItems = movementItems.map((it) => {
+      const qty = qtyOf(it.key)!
+      if (it.status === 'nuevo') {
+        return {
+          productId: null,
+          newProduct: {
+            name: it.newProduct!.name.trim(),
+            unit: it.newProduct!.unit,
+            price: salePriceOf(it)!,
+          },
+          presentationId: null,
+          qty,
+          unitCost: type === 'ENTRADA' ? costOf(it) : null,
+          unitPrice: null,
+        }
+      }
+      const pres = presentationOf(it.product!, it.presentationId)
+      const typed = type === 'VENTA' ? salePriceOf(it) : null
+      return {
+        productId: it.product!.id,
+        presentationId: it.presentationId,
+        qty,
+        unitCost: type === 'ENTRADA' ? costOf(it) : null,
+        unitPrice: typed !== null && Math.abs(typed - pres.price) >= 0.005 ? typed : null,
+      }
+    })
     setPhase('saving')
     try {
       const res = await fetch('/api/asistente/confirmar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          type: proposal.type,
+          type: hasMovement ? type : null,
           rawText: transcript,
-          items,
+          items: payloadItems,
+          priceChanges: priceChanges.map((c) => ({
+            productId: c.product.id,
+            presentationId: c.presentationId,
+            newPrice: parseNum(priceText[c.key])!,
+            said: c.said,
+          })),
+          newPresentations: newPresentations.map((r) => ({
+            productId: r.product.id,
+            name: r.name,
+            unit: r.unit,
+            factor: qtyOf(r.key)!,
+            price: (() => {
+              const n = parseNum(priceText[r.key])
+              return n !== null && n > 0 ? n : null
+            })(),
+          })),
+          counts: counts.map((c) => ({
+            productId: c.product.id,
+            presentationId: c.presentationId,
+            qty: parseNum(qtyText[c.key])!,
+          })),
+          notes: notes.map((n) => ({ text: n.text, productId: n.productId })),
           paymentMethod: pay === 'YAPE' ? 'TRANSFERENCIA' : pay,
           paidWithYape: pay === 'YAPE',
           customerName: proposal.customerName,
@@ -232,35 +455,16 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
       setResult(data as SavedResult)
       setPhase('done')
     } catch {
-      setError('No hay conexión. No se guardó nada; intenta de nuevo.')
+      setError('No hay conexión. Revisa si se guardó en Ventas o Entradas antes de repetir.')
       setPhase('review')
     }
   }
 
-  // ── Cálculos para la revisión ────────────────────────────────────────────
-  const items = proposal?.items ?? []
-  const pending = items.filter((it) => it.status === 'elegir')
-  const notFound = items.filter((it) => it.status === 'no_encontrado')
-  const ready = items.filter((it) => it.status === 'ok' && it.product)
-  const badQty = ready.some((it) => qtyOf(it) === null)
-  const total = ready.reduce((sum, it) => sum + (presentationOf(it)?.price ?? 0) * (qtyOf(it) ?? 0), 0)
-  const missingReason = proposal?.type === 'SALIDA' && !proposal.reason?.trim()
-  const canSave =
-    phase === 'review' &&
-    !!proposal?.type &&
-    ready.length > 0 &&
-    pending.length === 0 &&
-    notFound.length === 0 &&
-    !badQty &&
-    !missingReason &&
-    (proposal.type !== 'SALIDA' || isAdmin)
-
-  function stockAfter(it: ProposalItem) {
-    const pres = presentationOf(it)
-    const base = (qtyOf(it) ?? 0) * (pres?.factor ?? 1)
-    const sign = proposal?.type === 'ENTRADA' ? 1 : -1
-    return it.product!.stock + sign * base
-  }
+  const removeBtn = (list: Parameters<typeof removeFrom>[0], key: string) => (
+    <button type="button" className={styles.remove} onClick={() => removeFrom(list, key)} aria-label="Quitar">
+      ✕
+    </button>
+  )
 
   return (
     <>
@@ -268,9 +472,14 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
       <main className={styles.container}>
         <h1 className={styles.title}>🎤 Asistente</h1>
         <p className={styles.help}>
-          Cuéntame qué llegó, qué vendiste o qué salió. Puedes hablar o escribir. Antes de guardar te muestro todo
-          para que lo confirmes.
+          Cuéntame qué llegó, qué vendiste o qué salió. También puedes cambiar precios, decir cuánto contaste o
+          registrar un producto nuevo. Antes de guardar te muestro todo para que lo confirmes.
         </p>
+        {isAdmin && (
+          <Link href="/asistente/observaciones" className={styles.notesLink}>
+            📝 Observaciones para revisar{pendingNotes > 0 ? ` (${pendingNotes})` : ''}
+          </Link>
+        )}
 
         {!hasKey && (
           <p className={styles.warning}>
@@ -295,7 +504,7 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
               >
                 <span className={styles.micIcon}>🎤</span>
                 <span>{phase === 'thinking' ? 'Pensando…' : 'Toca para hablar'}</span>
-                <small>Ej.: “Me llegaron 2 paquetes de cinta aislante”</small>
+                <small>Ej.: “Llegaron 5 calaminas a 20 soles, súbele 2 soles al precio”</small>
               </button>
             )}
 
@@ -311,7 +520,7 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                 className={styles.input}
                 rows={3}
                 maxLength={2000}
-                placeholder="Ej.: vendí 3 tubos de media y un kilo de alambre, pagó con Yape"
+                placeholder="Ej.: vendí 4 clavos de cemento a 2 soles, pagó con Yape"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 disabled={!hasKey || phase !== 'idle'}
@@ -325,30 +534,41 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
 
         {proposal && (phase === 'review' || phase === 'saving') && (
           <section className={styles.card}>
-            {transcript && (
-              <p className={styles.heard}>
-                Entendí: <em>“{transcript}”</em>
-              </p>
-            )}
+            <label className={styles.field}>
+              <span>Entendí (puedes corregirlo):</span>
+              <textarea
+                className={styles.input}
+                rows={2}
+                maxLength={2000}
+                value={transcript}
+                onChange={(e) => setTranscript(e.target.value)}
+                disabled={phase === 'saving'}
+              />
+            </label>
+            <Button variant="outline" disabled={phase === 'saving' || !transcript.trim()} onClick={reinterpret}>
+              🔄 Volver a interpretar
+            </Button>
             {proposal.question && <p className={styles.question}>{proposal.question}</p>}
 
-            <div>
-              <div className={styles.label}>¿Qué es?</div>
-              <div className={styles.types}>
-                {(Object.keys(TYPE_LABEL) as AssistantType[]).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`${styles.typeBtn} ${proposal.type === t ? styles.typeActive : ''}`}
-                    onClick={() => setProposal({ ...proposal, type: t })}
-                  >
-                    {TYPE_LABEL[t]}
-                  </button>
-                ))}
+            {items.length > 0 && (
+              <div>
+                <div className={styles.label}>¿Qué es?</div>
+                <div className={styles.types}>
+                  {(Object.keys(TYPE_LABEL) as AssistantType[]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className={`${styles.typeBtn} ${type === t ? styles.typeActive : ''}`}
+                      onClick={() => setProposal({ ...proposal, type: t })}
+                    >
+                      {TYPE_LABEL[t]}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {items.length === 0 && <p className={styles.empty}>No encontré productos en el mensaje.</p>}
+            {items.length === 0 && !hasActions && <p className={styles.empty}>No encontré nada para guardar en el mensaje.</p>}
 
             <ul className={styles.items}>
               {items.map((it) => {
@@ -357,44 +577,122 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                     <li key={it.key} className={styles.item}>
                       <div className={styles.itemHead}>
                         <strong>¿Cuál es “{it.said}”?</strong>
-                        <button type="button" className={styles.remove} onClick={() => removeItem(it.key)} aria-label="Quitar">
-                          ✕
-                        </button>
+                        {removeBtn('items', it.key)}
                       </div>
                       <div className={styles.choices}>
                         {it.candidates.map((c) => (
                           <button key={c.id} type="button" className={styles.choice} onClick={() => chooseCandidate(it, c)}>
                             {c.name}
-                            <small>stock {fmtQty(c.stock)} {c.unit.toLowerCase()}</small>
+                            <small>stock {stockText(c, c.stock)}</small>
                           </button>
                         ))}
+                        {type !== 'SALIDA' && (
+                          <button type="button" className={styles.choice} onClick={() => makeNew(it)}>
+                            ➕ Ninguno, es un producto nuevo
+                          </button>
+                        )}
                       </div>
                     </li>
                   )
                 }
-                if (it.status === 'no_encontrado' || !it.product) {
+                if (it.status === 'no_encontrado') {
                   return (
                     <li key={it.key} className={`${styles.item} ${styles.missing}`}>
                       <div className={styles.itemHead}>
                         <strong>No encontré “{it.said}”</strong>
-                        <button type="button" className={styles.remove} onClick={() => removeItem(it.key)} aria-label="Quitar">
-                          ✕
-                        </button>
+                        {removeBtn('items', it.key)}
                       </div>
-                      <small>Si es un producto nuevo, agrégalo primero en Productos. Quítalo de esta lista para seguir.</small>
+                      {type !== 'SALIDA' ? (
+                        <Button variant="outline" onClick={() => makeNew(it)}>
+                          ➕ Registrarlo como producto nuevo
+                        </Button>
+                      ) : (
+                        <small>Quítalo de esta lista para seguir.</small>
+                      )}
                     </li>
                   )
                 }
-                const pres = presentationOf(it)
-                const q = qtyOf(it)
+                if (it.status === 'nuevo' && it.newProduct) {
+                  const np = it.newProduct
+                  const q = qtyOf(it.key)
+                  const price = salePriceOf(it)
+                  return (
+                    <li key={it.key} className={`${styles.item} ${styles.newItem}`}>
+                      <div className={styles.itemHead}>
+                        <strong>➕ Producto nuevo</strong>
+                        {removeBtn('items', it.key)}
+                      </div>
+                      <label className={styles.field}>
+                        <span>Nombre</span>
+                        <input
+                          className={styles.input}
+                          maxLength={120}
+                          value={np.name}
+                          onChange={(e) => updateItem(it.key, { newProduct: { ...np, name: e.target.value } })}
+                        />
+                      </label>
+                      <div className={styles.row}>
+                        <label className={styles.field}>
+                          <span>Se vende por</span>
+                          <select
+                            className={styles.input}
+                            value={np.unit}
+                            onChange={(e) =>
+                              updateItem(it.key, { newProduct: { ...np, unit: e.target.value as AssistantUnit } })
+                            }
+                          >
+                            {UNIT_OPTIONS.map((u) => (
+                              <option key={u} value={u}>
+                                {u.toLowerCase()}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className={styles.field}>
+                          <span>Precio de venta c/u</span>
+                          <input
+                            className={styles.input}
+                            inputMode="decimal"
+                            placeholder="S/"
+                            value={priceText[it.key] ?? ''}
+                            onChange={(e) => setPriceText({ ...priceText, [it.key]: e.target.value })}
+                          />
+                        </label>
+                        <label className={styles.field}>
+                          <span>Cantidad</span>
+                          <input
+                            className={styles.input}
+                            inputMode="decimal"
+                            value={qtyText[it.key] ?? ''}
+                            onChange={(e) => setQtyText({ ...qtyText, [it.key]: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                      {price === null && <small className={styles.error}>Escribe el precio de venta.</small>}
+                      {q === null && <small className={styles.error}>Escribe una cantidad mayor que cero.</small>}
+                      {type === 'ENTRADA' && costField(it)}
+                      {type === 'ENTRADA' && costOf(it) !== null && (
+                        <small>
+                          Costo {money(costOf(it)!)} c/u{price !== null ? ` · ${gainText(price, costOf(it)!)}` : ''}
+                        </small>
+                      )}
+                      {type === 'VENTA' && price !== null && <small>Subtotal {money(price * (q ?? 0))}</small>}
+                      <small className={styles.unit}>Lo anoto en observaciones para revisar la unidad y el precio.</small>
+                    </li>
+                  )
+                }
+                if (!it.product) return null
+                const product = it.product
+                const pres = presentationOf(product, it.presentationId)
+                const q = qtyOf(it.key)
                 const after = stockAfter(it)
+                const typedPrice = salePriceOf(it)
+                const unitPrice = typedPrice ?? pres.price
                 return (
                   <li key={it.key} className={styles.item}>
                     <div className={styles.itemHead}>
-                      <strong>{it.product.name}</strong>
-                      <button type="button" className={styles.remove} onClick={() => removeItem(it.key)} aria-label="Quitar">
-                        ✕
-                      </button>
+                      <strong>{product.name}</strong>
+                      {removeBtn('items', it.key)}
                     </div>
                     <div className={styles.row}>
                       <label className={styles.field}>
@@ -406,7 +704,7 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                           onChange={(e) => setQtyText({ ...qtyText, [it.key]: e.target.value })}
                         />
                       </label>
-                      {it.product.presentations.length > 1 ? (
+                      {product.presentations.length > 1 ? (
                         <label className={styles.field}>
                           <span>Presentación</span>
                           <select
@@ -414,9 +712,9 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                             value={it.presentationId ?? ''}
                             onChange={(e) => updateItem(it.key, { presentationId: e.target.value || null })}
                           >
-                            {it.product.presentations.map((pr) => (
+                            {product.presentations.map((pr) => (
                               <option key={pr.id ?? 'base'} value={pr.id ?? ''}>
-                                {pr.name} ({fmtQty(pr.factor)} {it.product!.unit.toLowerCase()})
+                                {pr.name} ({fmtQty(pr.factor)} {product.unit.toLowerCase()})
                               </option>
                             ))}
                           </select>
@@ -424,19 +722,40 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                       ) : (
                         <div className={styles.field}>
                           <span>Presentación</span>
-                          <span className={styles.static}>{pres?.name ?? it.product.unit}</span>
+                          <span className={styles.static}>{pres.name}</span>
                         </div>
+                      )}
+                      {type === 'VENTA' && (
+                        <label className={styles.field}>
+                          <span>Precio c/u</span>
+                          <input
+                            className={styles.input}
+                            inputMode="decimal"
+                            placeholder={pres.price.toFixed(2)}
+                            value={priceText[it.key] ?? ''}
+                            onChange={(e) => setPriceText({ ...priceText, [it.key]: e.target.value })}
+                          />
+                        </label>
                       )}
                     </div>
                     {q === null && <small className={styles.error}>Escribe una cantidad mayor que cero.</small>}
-                    {proposal.type === 'VENTA' && pres && (
+                    {type === 'VENTA' && (
                       <small>
-                        {money(pres.price)} c/u · subtotal {money(pres.price * (q ?? 0))}
+                        {money(unitPrice)} c/u · subtotal {money(unitPrice * (q ?? 0))}
+                        {typedPrice !== null && Math.abs(typedPrice - pres.price) >= 0.005
+                          ? ` · precio de lista ${money(pres.price)}, solo para esta venta`
+                          : ''}
                       </small>
                     )}
-                    {proposal.type === 'ENTRADA' && it.unitCost !== null && <small>Costo {money(it.unitCost)} c/u</small>}
+                    {type === 'ENTRADA' && costField(it)}
+                    {type === 'ENTRADA' && costOf(it) !== null && (
+                      <small>
+                        Costo {money(costOf(it)!)} c/u · se vende a {money(pres.price)}
+                        {costOf(it)! > 0 ? ` · ganas ${money(pres.price - costOf(it)!)}` : ''}
+                      </small>
+                    )}
                     <small className={after < 0 ? styles.error : styles.unit}>
-                      Stock: {fmtQty(it.product.stock)} → {fmtQty(after)} {it.product.unit.toLowerCase()}
+                      Stock: {stockText(product, product.stock)} → {stockText(product, after)}
                       {after < 0 ? ' (no alcanza)' : ''}
                     </small>
                   </li>
@@ -444,7 +763,7 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
               })}
             </ul>
 
-            {proposal.type === 'VENTA' && (
+            {hasMovement && type === 'VENTA' && (
               <div className={styles.row}>
                 <label className={styles.field}>
                   <span>Pago</span>
@@ -466,7 +785,7 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                 </label>
               </div>
             )}
-            {proposal.type === 'ENTRADA' && (
+            {hasMovement && type === 'ENTRADA' && (
               <label className={styles.field}>
                 <span>Proveedor (opcional)</span>
                 <input
@@ -477,7 +796,7 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                 />
               </label>
             )}
-            {proposal.type === 'SALIDA' && (
+            {hasMovement && type === 'SALIDA' && (
               <>
                 <label className={styles.field}>
                   <span>Motivo (por ejemplo: se rompió, uso de la casa)</span>
@@ -489,15 +808,161 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
                   />
                 </label>
                 {!isAdmin && <p className={styles.error}>Solo un administrador puede registrar salidas sin venta.</p>}
+                {newOnes.length > 0 && (
+                  <p className={styles.error}>Una salida solo puede ser de productos que ya existen.</p>
+                )}
               </>
             )}
 
-            {proposal.type === 'VENTA' && ready.length > 0 && (
-              <p className={styles.total}>Total: {money(total)}</p>
+            {hasMovement && type === 'VENTA' && <p className={styles.total}>Total: {money(total)}</p>}
+
+            {priceChanges.length > 0 && (
+              <div className={styles.block}>
+                <div className={styles.label}>💲 Cambiar precio de venta</div>
+                <ul className={styles.items}>
+                  {priceChanges.map((c) => {
+                    const n = parseNum(priceText[c.key])
+                    const costBase = costBaseOf(c.product)
+                    const gain = n !== null && costBase !== null ? gainText(n, costBase * c.targetFactor) : null
+                    return (
+                      <li key={c.key} className={styles.item}>
+                        <div className={styles.itemHead}>
+                          <strong>
+                            {c.product.name} · {c.targetName.toLowerCase()}
+                          </strong>
+                          {removeBtn('priceChanges', c.key)}
+                        </div>
+                        <div className={styles.row}>
+                          <div className={styles.field}>
+                            <span>Antes</span>
+                            <span className={styles.static}>{money(c.oldPrice)}</span>
+                          </div>
+                          <label className={styles.field}>
+                            <span>Ahora</span>
+                            <input
+                              className={styles.input}
+                              inputMode="decimal"
+                              value={priceText[c.key] ?? ''}
+                              onChange={(e) => setPriceText({ ...priceText, [c.key]: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                        {(n === null || n <= 0) && <small className={styles.error}>Escribe un precio mayor que cero.</small>}
+                        {gain && <small>{gain}</small>}
+                        {c.targetFactor !== 1 && (
+                          <small className={styles.unit}>Solo cambia esta presentación; el precio por {c.product.unit.toLowerCase()} queda igual.</small>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
             )}
 
-            {!proposal.type && <p className={styles.question}>Elige arriba si es una entrada, una venta o una salida.</p>}
+            {newPresentations.length > 0 && (
+              <div className={styles.block}>
+                <div className={styles.label}>📦 Nueva forma de venta (mismo stock)</div>
+                <ul className={styles.items}>
+                  {newPresentations.map((r) => (
+                    <li key={r.key} className={styles.item}>
+                      <div className={styles.itemHead}>
+                        <strong>
+                          {r.product.name} · {r.name}
+                        </strong>
+                        {removeBtn('newPresentations', r.key)}
+                      </div>
+                      <div className={styles.row}>
+                        <label className={styles.field}>
+                          <span>Trae ({r.product.unit.toLowerCase()})</span>
+                          <input
+                            className={styles.input}
+                            inputMode="decimal"
+                            value={qtyText[r.key] ?? ''}
+                            onChange={(e) => setQtyText({ ...qtyText, [r.key]: e.target.value })}
+                          />
+                        </label>
+                        <label className={styles.field}>
+                          <span>Precio (vacío = calculado)</span>
+                          <input
+                            className={styles.input}
+                            inputMode="decimal"
+                            placeholder={money(r.product.basePrice * (qtyOf(r.key) ?? 0))}
+                            value={priceText[r.key] ?? ''}
+                            onChange={(e) => setPriceText({ ...priceText, [r.key]: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {counts.length > 0 && (
+              <div className={styles.block}>
+                <div className={styles.label}>🔢 Conteo (deja el stock igual a lo contado)</div>
+                <ul className={styles.items}>
+                  {counts.map((c) => {
+                    const pres = presentationOf(c.product, c.presentationId)
+                    const n = parseNum(qtyText[c.key])
+                    const newStock = n !== null ? n * pres.factor : null
+                    return (
+                      <li key={c.key} className={styles.item}>
+                        <div className={styles.itemHead}>
+                          <strong>{c.product.name}</strong>
+                          {removeBtn('counts', c.key)}
+                        </div>
+                        <label className={styles.field}>
+                          <span>Hay ({pres.name.toLowerCase()})</span>
+                          <input
+                            className={styles.input}
+                            inputMode="decimal"
+                            value={qtyText[c.key] ?? ''}
+                            onChange={(e) => setQtyText({ ...qtyText, [c.key]: e.target.value })}
+                          />
+                        </label>
+                        <small className={styles.unit}>
+                          Sistema: {stockText(c.product, c.product.stock)}
+                          {newStock !== null && newStock >= 0 ? ` → ${stockText(c.product, newStock)}` : ''}
+                        </small>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {notes.length > 0 && (
+              <div className={styles.block}>
+                <div className={styles.label}>📝 Anotaré para revisar después</div>
+                <ul className={styles.items}>
+                  {notes.map((n) => (
+                    <li key={n.key} className={`${styles.item} ${styles.noteItem}`}>
+                      <div className={styles.itemHead}>
+                        <span>{n.text}</span>
+                        {removeBtn('notes', n.key)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {items.length > 0 && !type && (
+              <p className={styles.question}>Elige arriba si es una entrada, una venta o una salida.</p>
+            )}
             {pending.length > 0 && <p className={styles.unit}>Elige el producto correcto donde pregunto “¿Cuál es…?”.</p>}
+            {notFound.length > 0 && <p className={styles.unit}>Hay productos que no encontré: regístralos como nuevos o quítalos.</p>}
+
+            {missingCost.length > 0 && (
+              <div className={styles.askBox}>
+                <strong>Me falta un dato (opcional)</strong>
+                <span>
+                  ¿A cuánto compraste {missingCost.join(', ')}? Escríbelo arriba en “Costo de compra”. Si no lo sabes,
+                  puedes guardar igual.
+                </span>
+              </div>
+            )}
 
             <div className={styles.actions}>
               <Button variant="success" size="large" disabled={!canSave} onClick={save}>
@@ -513,16 +978,23 @@ export function AsistenteView({ user, hasKey }: AsistenteViewProps) {
         {phase === 'done' && result && (
           <section className={`${styles.card} ${styles.doneCard}`}>
             <p className={styles.ok}>
-              ✅ {SAVED_LABEL[result.type]} {result.number}
+              ✅ {result.type ? SAVED_LABEL[result.type] : 'Listo, guardé los cambios'} {result.number ?? ''}
             </p>
-            <ul className={styles.lines}>
-              {result.lines.map((l, i) => (
-                <li key={i}>
-                  <strong>{l.name}</strong>: {l.text}
-                </li>
-              ))}
-            </ul>
+            {result.lines.length > 0 && (
+              <ul className={styles.lines}>
+                {result.lines.map((l, i) => (
+                  <li key={i}>
+                    <strong>{l.name}</strong>: {l.text}
+                  </li>
+                ))}
+              </ul>
+            )}
             {typeof result.total === 'number' && <p className={styles.total}>Total: {money(result.total)}</p>}
+            {result.notes ? (
+              <p className={styles.unit}>
+                📝 Anoté {result.notes} {result.notes === 1 ? 'observación' : 'observaciones'} para revisar después.
+              </p>
+            ) : null}
             <Button size="large" onClick={resetAll}>
               Registrar otra cosa
             </Button>
