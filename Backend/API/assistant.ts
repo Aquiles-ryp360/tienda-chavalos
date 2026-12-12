@@ -246,36 +246,52 @@ const AI_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    tipo: { type: 'string', enum: ['ENTRADA', 'VENTA', 'SALIDA', 'NINGUNO'] },
-    items: {
+    movimientos: {
       type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          dicho: { type: 'string' },
-          producto: { type: ['integer', 'null'] },
-          presentacion: { type: ['integer', 'null'] },
-          cantidad: { type: 'number' },
-          candidatos: { type: 'array', items: { type: 'integer' } },
-          costoUnitario: { type: ['number', 'null'] },
-          precioUnitario: { type: ['number', 'null'] },
-          precioTotal: { type: ['number', 'null'] },
-          nuevoNombre: { type: ['string', 'null'] },
-          nuevaUnidad: unitOrNull,
+          tipo: { type: 'string', enum: ['ENTRADA', 'VENTA', 'SALIDA'] },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                dicho: { type: 'string' },
+                producto: { type: ['integer', 'null'] },
+                presentacion: { type: ['integer', 'null'] },
+                cantidad: { type: 'number' },
+                candidatos: { type: 'array', items: { type: 'integer' } },
+                costoUnitario: { type: ['number', 'null'] },
+                precioUnitario: { type: ['number', 'null'] },
+                precioTotal: { type: ['number', 'null'] },
+                nuevoNombre: { type: ['string', 'null'] },
+                nuevaUnidad: unitOrNull,
+              },
+              required: [
+                'dicho',
+                'producto',
+                'presentacion',
+                'cantidad',
+                'candidatos',
+                'costoUnitario',
+                'precioUnitario',
+                'precioTotal',
+                'nuevoNombre',
+                'nuevaUnidad',
+              ],
+            },
+          },
+          metodoPago: {
+            anyOf: [{ type: 'string', enum: ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] }, { type: 'null' }],
+          },
+          cliente: { type: ['string', 'null'] },
+          proveedor: { type: ['string', 'null'] },
+          motivo: { type: ['string', 'null'] },
         },
-        required: [
-          'dicho',
-          'producto',
-          'presentacion',
-          'cantidad',
-          'candidatos',
-          'costoUnitario',
-          'precioUnitario',
-          'precioTotal',
-          'nuevoNombre',
-          'nuevaUnidad',
-        ],
+        required: ['tipo', 'items', 'metodoPago', 'cliente', 'proveedor', 'motivo'],
       },
     },
     cambiosPrecio: {
@@ -322,27 +338,9 @@ const AI_SCHEMA = {
       },
     },
     observaciones: { type: 'array', items: { type: 'string' } },
-    metodoPago: {
-      anyOf: [{ type: 'string', enum: ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] }, { type: 'null' }],
-    },
-    cliente: { type: ['string', 'null'] },
-    proveedor: { type: ['string', 'null'] },
-    motivo: { type: ['string', 'null'] },
     pregunta: { type: ['string', 'null'] },
   },
-  required: [
-    'tipo',
-    'items',
-    'cambiosPrecio',
-    'presentacionesNuevas',
-    'conteos',
-    'observaciones',
-    'metodoPago',
-    'cliente',
-    'proveedor',
-    'motivo',
-    'pregunta',
-  ],
+  required: ['movimientos', 'cambiosPrecio', 'presentacionesNuevas', 'conteos', 'observaciones', 'pregunta'],
 } as const
 
 interface AiItem {
@@ -380,17 +378,21 @@ interface AiCount {
   cantidad: number
 }
 
-export interface AiResult {
-  tipo: 'ENTRADA' | 'VENTA' | 'SALIDA' | 'NINGUNO'
+interface AiMovement {
+  tipo: AssistantType
   items: AiItem[]
-  cambiosPrecio: AiPriceChange[]
-  presentacionesNuevas: AiNewPresentation[]
-  conteos: AiCount[]
-  observaciones: string[]
   metodoPago: 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' | 'YAPE' | null
   cliente: string | null
   proveedor: string | null
   motivo: string | null
+}
+
+export interface AiResult {
+  movimientos: AiMovement[]
+  cambiosPrecio: AiPriceChange[]
+  presentacionesNuevas: AiNewPresentation[]
+  conteos: AiCount[]
+  observaciones: string[]
   pregunta: string | null
 }
 
@@ -403,50 +405,68 @@ const strOrNull = (v: unknown) => (v === null ? null : typeof v === 'string' ? v
 const unitOf = (v: unknown) => UNITS.find((u) => u === v)
 
 /** Revisa a mano lo que devolvió la IA (aunque el formato estricto ya lo exige) */
-function parseAiResult(raw: unknown): AiResult | null {
-  if (!isObj(raw) || !Array.isArray(raw.items) || raw.items.length > 60) return null
-  const tipos = ['ENTRADA', 'VENTA', 'SALIDA', 'NINGUNO'] as const
-  const pagos = ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] as const
-  const tipo = tipos.find((t) => t === raw.tipo)
-  if (!tipo) return null
-  const metodoPago = raw.metodoPago === null ? null : pagos.find((p) => p === raw.metodoPago)
-  if (metodoPago === undefined) return null
+function parseAiItem(it: unknown): AiItem | null {
+  if (!isObj(it) || typeof it.dicho !== 'string' || !isNum(it.cantidad)) return null
+  const producto = intOrNull(it.producto)
+  const presentacion = intOrNull(it.presentacion)
+  const costoUnitario = numOrNull(it.costoUnitario)
+  const precioUnitario = numOrNull(it.precioUnitario)
+  const precioTotal = numOrNull(it.precioTotal)
+  const nuevoNombre = strOrNull(it.nuevoNombre)
+  const nuevaUnidad = it.nuevaUnidad === null ? null : unitOf(it.nuevaUnidad)
+  if (
+    producto === undefined ||
+    presentacion === undefined ||
+    costoUnitario === undefined ||
+    precioUnitario === undefined ||
+    precioTotal === undefined ||
+    nuevoNombre === undefined ||
+    nuevaUnidad === undefined ||
+    !Array.isArray(it.candidatos)
+  ) {
+    return null
+  }
+  return {
+    dicho: it.dicho,
+    producto,
+    presentacion,
+    cantidad: it.cantidad,
+    candidatos: it.candidatos.filter(isInt),
+    costoUnitario,
+    precioUnitario,
+    precioTotal,
+    nuevoNombre,
+    nuevaUnidad,
+  }
+}
 
-  const items: AiItem[] = []
-  for (const it of raw.items) {
-    if (!isObj(it) || typeof it.dicho !== 'string' || !isNum(it.cantidad)) return null
-    const producto = intOrNull(it.producto)
-    const presentacion = intOrNull(it.presentacion)
-    const costoUnitario = numOrNull(it.costoUnitario)
-    const precioUnitario = numOrNull(it.precioUnitario)
-    const precioTotal = numOrNull(it.precioTotal)
-    const nuevoNombre = strOrNull(it.nuevoNombre)
-    const nuevaUnidad = it.nuevaUnidad === null ? null : unitOf(it.nuevaUnidad)
-    if (
-      producto === undefined ||
-      presentacion === undefined ||
-      costoUnitario === undefined ||
-      precioUnitario === undefined ||
-      precioTotal === undefined ||
-      nuevoNombre === undefined ||
-      nuevaUnidad === undefined
-    ) {
+/** Revisa a mano lo que devolvió la IA (aunque el formato estricto ya lo exige) */
+function parseAiResult(raw: unknown): AiResult | null {
+  if (!isObj(raw) || !Array.isArray(raw.movimientos) || raw.movimientos.length > 12) return null
+  const tipos = ['ENTRADA', 'VENTA', 'SALIDA'] as const
+  const pagos = ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] as const
+
+  const movimientos: AiMovement[] = []
+  let itemCount = 0
+  for (const m of raw.movimientos) {
+    if (!isObj(m) || !Array.isArray(m.items)) return null
+    const tipo = tipos.find((t) => t === m.tipo)
+    const metodoPago = m.metodoPago === null ? null : pagos.find((p) => p === m.metodoPago)
+    const cliente = strOrNull(m.cliente)
+    const proveedor = strOrNull(m.proveedor)
+    const motivo = strOrNull(m.motivo)
+    if (!tipo || metodoPago === undefined || cliente === undefined || proveedor === undefined || motivo === undefined) {
       return null
     }
-    if (!Array.isArray(it.candidatos)) return null
-    const candidatos = it.candidatos.filter(isInt)
-    items.push({
-      dicho: it.dicho,
-      producto,
-      presentacion,
-      cantidad: it.cantidad,
-      candidatos,
-      costoUnitario,
-      precioUnitario,
-      precioTotal,
-      nuevoNombre,
-      nuevaUnidad,
-    })
+    const items: AiItem[] = []
+    for (const it of m.items) {
+      const parsed = parseAiItem(it)
+      if (!parsed) return null
+      items.push(parsed)
+    }
+    itemCount += items.length
+    if (itemCount > 60) return null
+    if (items.length) movimientos.push({ tipo, items, metodoPago, cliente, proveedor, motivo })
   }
 
   const arr = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : [])
@@ -479,41 +499,34 @@ function parseAiResult(raw: unknown): AiResult | null {
 
   const observaciones = arr(raw.observaciones, 10).filter((o): o is string => typeof o === 'string')
 
-  const cliente = strOrNull(raw.cliente)
-  const proveedor = strOrNull(raw.proveedor)
-  const motivo = strOrNull(raw.motivo)
   const pregunta = strOrNull(raw.pregunta)
-  if (cliente === undefined || proveedor === undefined || motivo === undefined || pregunta === undefined) return null
+  if (pregunta === undefined) return null
 
-  return {
-    tipo,
-    items,
-    cambiosPrecio,
-    presentacionesNuevas,
-    conteos,
-    observaciones,
-    metodoPago,
-    cliente,
-    proveedor,
-    motivo,
-    pregunta,
-  }
+  return { movimientos, cambiosPrecio, presentacionesNuevas, conteos, observaciones, pregunta }
 }
 
 const SYSTEM_PROMPT = `Eres el asistente de inventario de la Ferretería Chavalos, en Limbani, Puno, Perú.
-La dueña te dicta o escribe lo que pasó en la tienda. Puede ser uno de estos movimientos:
-- ENTRADA: mercadería que llegó a la tienda (compras, "me llegó", "trajeron", "ingresó").
+La dueña te dicta o escribe lo que pasó en la tienda. Un solo mensaje puede traer VARIOS movimientos mezclados, de estos tipos:
+- ENTRADA: mercadería que llegó a la tienda (compras, "me llegó", "trajeron", "ingresó", "estoy descargando").
 - VENTA: algo que vendió ("vendí", "se llevaron", "me compraron").
 - SALIDA: algo que salió SIN venderse (se rompió, se perdió, se venció, se usó en casa, se regaló).
 Además, en el mismo mensaje (o solo eso) puede pedir cambiar precios, agregar una forma de venta (presentación), decir cuánto hay contado o crear un producto nuevo.
 
+Separa el mensaje en "movimientos" con detalle: cada movimiento es UNA entrada, UNA venta o UNA salida, con sus propios items.
+- Todo lo que llegó junto del mismo proveedor (o sin proveedor) va en una sola ENTRADA; si nombra proveedores distintos, una ENTRADA por proveedor.
+- Lo vendido a una misma persona o en la misma compra va en una sola VENTA; si son ventas a clientes distintos o pagadas de forma distinta ("a Juan en efectivo y a María por Yape"), una VENTA por cada una. Si no distingue, todo lo vendido va en una sola VENTA.
+- Las salidas con el mismo motivo van juntas; con motivos distintos, una SALIDA por motivo.
+- Si el mismo producto llegó y también se vendió, va como item en la ENTRADA y como item en la VENTA.
+- Pon los movimientos en el orden en que los dijo. Si no hay ningún movimiento de mercadería, "movimientos" queda vacío.
+Ejemplo: "estoy descargando 2 paquetes de cinta aislante y me compraron un codo" = una ENTRADA (cinta, 2 paquetes) y una VENTA (codo, 1).
+
 Lee TODO el mensaje y entiéndelo con sentido común: puede venir de un dictado por voz con errores, palabras mal escritas, plurales, diminutivos y forma de hablar peruana ("una docena" = 12, "media docena" = 6, "un ciento" = 100, "medio kilo" = 0.5, "un sol" = 1). En la tienda las medidas son aproximadas y a criterio.
 
 Reglas:
-1. Usa productos del catálogo. Por cada producto del movimiento devuelve un item con "producto" = su número (#) y "dicho" = las palabras que dijo para ese producto.
+1. Usa productos del catálogo. Por cada producto de cada movimiento devuelve un item con "producto" = su número (#) y "dicho" = las palabras que dijo para ese producto.
 2. Cada producto lleva su unidad base entre paréntesis y sus presentaciones como [n]nombre=cuántas unidades base trae. "presentacion" es el número n de la que mencionó (paquete, caja, rollo, unidad, kilo, par...). Si no lo dice, usa la marcada con *. Las presentaciones comparten el mismo stock.
 3. "cantidad" es cuántas de ESA presentación (si dijo "2 paquetes", cantidad 2 con la presentación paquete). Si no dijo cantidad, pon 1.
-4. Si dudas entre dos o más productos parecidos, pon "producto" null y en "candidatos" los números de los posibles (máximo 4), y explica en "pregunta" qué necesitas saber.
+4. Si dudas entre dos o más productos parecidos, NO adivines: pon "producto" null y en "candidatos" los números de los posibles (máximo 4), y explica en "pregunta" qué necesitas saber. Ejemplo: dice "vendí un codo" y en el catálogo hay varios codos (de distinta medida o material) sin que diga cuál: "producto" null y "candidatos" con esos codos. Solo elige uno si lo que dijo (medida, material, precio) encaja con uno solo.
 5. Si algo no está en el catálogo: si dice claramente que es nuevo o lo está registrando por primera vez, o si es una VENTA o ENTRADA de algo que no existe, pon "producto" null, "candidatos" vacío, "nuevoNombre" = nombre corto y claro con su medida (ej. "Clavo de cemento 2 pulgadas") y "nuevaUnidad" = la unidad base más pequeña con que se vende (UNIDAD, METRO, LITRO, KILO...). Si no, deja "nuevoNombre" y "nuevaUnidad" en null.
 6. "costoUnitario" es solo para ENTRADA: cuánto le costó CADA unidad de la presentación ("compré a 20" = 20). Si dice el costo total de varias, divídelo entre la cantidad. Si no lo dice, null.
 7. Precio de venta en una VENTA: si dice a cuánto vendió, "precioUnitario" es el precio de CADA unidad de la presentación, o "precioTotal" si dijo el precio de todo junto ("4 clavos a 2 soles" = precioTotal 2; "3 cintas a 12 cada una" = precioUnitario 12). Pon solo uno de los dos; si no dice precio, ambos null. Para ENTRADA o SALIDA ambos null.
@@ -521,9 +534,9 @@ Reglas:
 9. "presentacionesNuevas": solo si pide vender un producto existente en otra forma que no está en su lista ("también véndelo por caja de 25 kilos a 180"). "cuantasBase" = cuántas unidades base trae; "precio" = precio de esa presentación o null.
 10. "conteos": cuando dice cuánto HAY en total en la tienda ("conté 30 cintas", "quedan 2 rollos"). "cantidad" en la presentación indicada (null = la marcada con *). Contar no es una entrada ni una venta.
 11. "observaciones": anota en frases cortas lo que no quede claro para revisarlo después: unidades o precios raros ("vendió 4 clavos de cemento a 2 soles, revisar si se venden por unidad"), un producto nuevo con medida dudosa, o una cantidad aproximada. Si todo está claro, lista vacía.
-12. "metodoPago" solo para VENTA: EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE). Si no lo dice, null.
-13. "cliente" (VENTA) y "proveedor" (ENTRADA) solo si los nombra; si no, null. "motivo" (SALIDA) en pocas palabras; si no lo dice, null.
-14. Si no hay movimiento de mercadería, "tipo" NINGUNO e items vacío (puede haber cambios de precio, conteos o presentaciones nuevas). Si no entiendes nada, en "pregunta" una frase corta y amable.
+12. En cada movimiento, "metodoPago" solo para VENTA: EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE). Si no lo dice, null.
+13. En cada movimiento, "cliente" (VENTA) y "proveedor" (ENTRADA) solo si los nombra; si no, null. "motivo" (SALIDA) en pocas palabras; si no lo dice, null. En los otros tipos, null.
+14. Si no hay movimiento de mercadería, "movimientos" vacío (puede haber cambios de precio, conteos o presentaciones nuevas). Si no entiendes nada, en "pregunta" una frase corta y amable.
 15. "pregunta" va en español sencillo y cálido, en una sola frase; si todo está claro, null.`
 
 export async function interpretText(text: string, catalog: CatalogProduct[]): Promise<AiResult> {
@@ -620,18 +633,24 @@ export interface ProposalNote {
   productId: string | null
 }
 
-export interface Proposal {
-  type: AssistantType | null
+/** Una entrada, una venta o una salida dentro del mensaje */
+export interface ProposalMovement {
+  key: string
+  type: AssistantType
   items: ProposalItem[]
-  priceChanges: ProposalPriceChange[]
-  newPresentations: ProposalNewPresentation[]
-  counts: ProposalCount[]
-  notes: ProposalNote[]
   paymentMethod: AssistantPayment
   paidWithYape: boolean
   customerName: string | null
   supplierName: string | null
   reason: string | null
+}
+
+export interface Proposal {
+  movements: ProposalMovement[]
+  priceChanges: ProposalPriceChange[]
+  newPresentations: ProposalNewPresentation[]
+  counts: ProposalCount[]
+  notes: ProposalNote[]
   question: string | null
 }
 
@@ -679,17 +698,17 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     if (t) notes.push({ key: `n${notes.length}`, text: t, productId })
   }
 
-  const items: ProposalItem[] = ai.items.map((it, index) => {
+  const buildItem = (it: AiItem, tipo: AssistantType, key: string): ProposalItem => {
     const product = byNumber(it.producto)
     const qty = Number.isFinite(it.cantidad) && it.cantidad > 0 ? Math.round(it.cantidad * 1000) / 1000 : 1
     const unitCost = it.costoUnitario !== null && it.costoUnitario >= 0 ? round2(it.costoUnitario) : null
     let unitPrice: number | null = null
-    if (ai.tipo === 'VENTA') {
+    if (tipo === 'VENTA') {
       if (it.precioUnitario !== null && it.precioUnitario > 0) unitPrice = round2(it.precioUnitario)
       else if (it.precioTotal !== null && it.precioTotal > 0) unitPrice = round2(it.precioTotal / qty)
     }
     const base = {
-      key: `i${index}`,
+      key,
       said: it.dicho.slice(0, 120),
       qty,
       unitCost,
@@ -714,7 +733,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       .slice(0, 4)
 
     const newName = clean(it.nuevoNombre, 80)
-    if (!candidates.length && newName && ai.tipo !== 'SALIDA') {
+    if (!candidates.length && newName && tipo !== 'SALIDA') {
       return {
         ...base,
         status: 'nuevo',
@@ -732,6 +751,26 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       presentationId: null,
       candidates,
       newProduct: null,
+    }
+  }
+
+  const movements: ProposalMovement[] = ai.movimientos.map((m, mi) => {
+    const paidWithYape = m.tipo === 'VENTA' && m.metodoPago === 'YAPE'
+    const paymentMethod: AssistantPayment =
+      m.metodoPago === 'TARJETA' || m.metodoPago === 'TRANSFERENCIA'
+        ? m.metodoPago
+        : paidWithYape
+          ? 'TRANSFERENCIA'
+          : 'EFECTIVO'
+    return {
+      key: `m${mi}`,
+      type: m.tipo,
+      items: m.items.map((it, ii) => buildItem(it, m.tipo, `i${mi}_${ii}`)),
+      paymentMethod,
+      paidWithYape,
+      customerName: m.tipo === 'VENTA' ? clean(m.cliente, 100) : null,
+      supplierName: m.tipo === 'ENTRADA' ? clean(m.proveedor, 120) : null,
+      reason: m.tipo === 'SALIDA' ? clean(m.motivo, 200) : null,
     }
   })
 
@@ -808,26 +847,12 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
 
   for (const o of ai.observaciones) addNote(o, null)
 
-  const paidWithYape = ai.metodoPago === 'YAPE'
-  const paymentMethod: AssistantPayment =
-    ai.metodoPago === 'TARJETA' || ai.metodoPago === 'TRANSFERENCIA'
-      ? ai.metodoPago
-      : paidWithYape
-        ? 'TRANSFERENCIA'
-        : 'EFECTIVO'
-
   return {
-    type: ai.tipo === 'NINGUNO' ? null : ai.tipo,
-    items,
+    movements,
     priceChanges,
     newPresentations,
     counts,
     notes,
-    paymentMethod,
-    paidWithYape,
-    customerName: clean(ai.cliente, 100),
-    supplierName: clean(ai.proveedor, 120),
-    reason: clean(ai.motivo, 200),
     question: clean(ai.pregunta, 300),
   }
 }

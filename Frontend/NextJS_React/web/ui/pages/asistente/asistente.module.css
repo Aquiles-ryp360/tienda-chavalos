@@ -56,3 +56,9 @@
 .notesLink:hover { text-decoration: underline; }
 .askHint { color: #92400e; background: #fef3c7; border-radius: 6px; padding: 2px var(--space-2); font-weight: var(--font-semibold); }
 .askBox { display: flex; flex-direction: column; gap: var(--space-1); background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 10px; padding: var(--space-3); }
+.movement { display: flex; flex-direction: column; gap: var(--space-2); border: 1px solid var(--border); border-left-width: 5px; border-radius: 12px; padding: var(--space-3); }
+.movENTRADA { border-left-color: #16a34a; }
+.movVENTA { border-left-color: #2563eb; }
+.movSALIDA { border-left-color: #d97706; }
+.movementHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.typeSelect { border: 1px solid var(--border); border-radius: 8px; padding: 4px var(--space-2); background: var(--surface, #fff); font-size: 0.9rem; }
