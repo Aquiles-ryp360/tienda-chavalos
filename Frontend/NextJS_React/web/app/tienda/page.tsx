@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
+import { inOrder, rankedProductIds } from '@backend/API/product-search'
 import styles from './tienda.module.css'
 import { SearchInput } from './SearchInput'
 
@@ -11,16 +12,12 @@ function formatPrice(price: unknown): string {
 }
 
 async function ProductGrid({ q }: { q: string }) {
-  const products = await prisma.product.findMany({
+  // Búsqueda aproximada (plurales, tildes, palabras mal escritas), ordenada por parecido
+  const ids = q ? await rankedProductIds(q, { isActive: true }, 200) : null
+  const found = await prisma.product.findMany({
     where: {
       isActive: true,
-      ...(q && {
-        OR: [
-          { name:        { contains: q, mode: 'insensitive' } },
-          { sku:         { contains: q, mode: 'insensitive' } },
-          { description: { contains: q, mode: 'insensitive' } },
-        ],
-      }),
+      ...(ids && { id: { in: ids } }),
     },
     select: {
       id:          true,
@@ -34,6 +31,7 @@ async function ProductGrid({ q }: { q: string }) {
     orderBy: { name: 'asc' },
     take: 200,
   })
+  const products = ids ? inOrder(found, ids) : found
 
   if (products.length === 0) {
     return (

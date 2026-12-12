@@ -1,5 +1,5 @@
 import { prisma } from '@web/lib/prisma'
-import { findRelated, findSiblings, findSimilar } from './assistant-match'
+import { findRelated, findSiblings, findSimilar, wordHints } from './assistant-match'
 
 /**
  * Asistente por voz o texto (etapa 3).
@@ -55,21 +55,30 @@ async function groqFailure(res: Response): Promise<never> {
   } catch {
     // ignorar
   }
-  console.error('[asistente] Groq respondió', res.status, detail)
-  if (res.status === 401 || res.status === 403) {
+  groqFailureFrom(res.status, detail)
+}
+
+function groqFailureFrom(status: number, detail: string): never {
+  console.error('[asistente] Groq respondió', status, detail.slice(0, 300))
+  if (status === 401 || status === 403) {
     throw new AssistantError('La clave de Groq no es válida. Revisa GROQ_API_KEY en Vercel.', 502, 'BAD_KEY')
   }
-  if (res.status === 429) {
+  if (status === 429) {
     throw new AssistantError(
       'La IA gratis llegó a su límite por ahora. Espera un minuto y vuelve a intentar.',
       429,
       'RATE_LIMIT'
     )
   }
-  if (res.status === 413) {
+  if (status === 413) {
     throw new AssistantError('El audio es muy largo. Graba uno más corto.', 413, 'TOO_LARGE')
   }
   throw new AssistantError('La IA no respondió bien. Intenta de nuevo en un momento.', 502, 'GROQ_ERROR')
+}
+
+/** Groq rechazó la respuesta porque no cumplía el formato (no es culpa de la clave ni del límite) */
+function isFormatRejection(status: number, detail: string) {
+  return status === 400 && /json_validate_failed|jsonschema|json schema|failed_generation|validate/i.test(detail)
 }
 
 // ── Catálogo ────────────────────────────────────────────────────────────────
@@ -198,6 +207,32 @@ function catalogForPrompt(catalog: CatalogProduct[]): string {
     .join('\n')
 }
 
+/** Palabras genéricas que el dictado ya escribe bien */
+const COMMON_WORDS = new Set([
+  'para', 'grande', 'grandes', 'chico', 'chica', 'pequeño', 'pequeña', 'pequeno', 'peque', 'media', 'medio', 'plaza',
+  'plazas', 'tela', 'amarillo', 'azul', 'blanco', 'rojo', 'roja', 'negro', 'verde', 'anaranjado', 'general', 'triple',
+  'ancho', 'delgado', 'universal', 'transparente', 'balde', 'agua', 'caliente', 'cortar', 'techo', 'alta', 'seguridad',
+])
+
+/**
+ * Palabras distintas del catálogo para el dictado (marcas y nombres de
+ * productos), primero las que más se repiten (Truper, Uyustools, calamina).
+ */
+function catalogVocabulary(catalog: CatalogProduct[]): string[] {
+  const count = new Map<string, { word: string; n: number }>()
+  for (const p of catalog) {
+    for (const raw of p.name.split(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/)) {
+      if (raw.length < 4) continue
+      const key = raw.toLowerCase()
+      if (COMMON_WORDS.has(key)) continue
+      const prev = count.get(key)
+      if (prev) prev.n++
+      else count.set(key, { word: raw, n: 1 })
+    }
+  }
+  return [...count.values()].sort((a, b) => b.n - a.n).map((x) => x.word)
+}
+
 // ── Transcripción ───────────────────────────────────────────────────────────
 
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -209,11 +244,11 @@ export async function transcribeAudio(audio: Blob, filename: string, catalog: Ca
     throw new AssistantError('El audio es muy largo. Graba uno más corto.', 413, 'TOO_LARGE')
   }
 
-  // Los nombres de productos ayudan a Whisper a escribirlos bien (máx ~224 tokens)
-  let hint = 'Ferretería en Puno, Perú. Productos: '
-  for (const p of catalog) {
-    if (hint.length + p.name.length > 700) break
-    hint += `${p.name}, `
+  // Las palabras del catálogo (marcas incluidas) ayudan a Whisper a escribirlas bien (máx ~224 tokens)
+  let hint = 'Ferretería en Puno, Perú. Palabras: '
+  for (const w of catalogVocabulary(catalog)) {
+    if (hint.length + w.length > 850) break
+    hint += `${w}, `
   }
 
   const form = new FormData()
@@ -304,7 +339,7 @@ const AI_SCHEMA = {
         additionalProperties: false,
         properties: {
           dicho: { type: 'string' },
-          producto: { type: 'integer' },
+          producto: { type: ['integer', 'null'] },
           presentacion: { type: ['integer', 'null'] },
           modo: { type: 'string', enum: ['FIJO', 'MONTO', 'PORCENTAJE'] },
           valor: { type: 'number' },
@@ -318,13 +353,14 @@ const AI_SCHEMA = {
         type: 'object',
         additionalProperties: false,
         properties: {
-          producto: { type: 'integer' },
+          dicho: { type: 'string' },
+          producto: { type: ['integer', 'null'] },
           nombre: { type: 'string' },
           unidad: { type: 'string', enum: UNITS },
           cuantasBase: { type: 'number' },
           precio: { type: ['number', 'null'] },
         },
-        required: ['producto', 'nombre', 'unidad', 'cuantasBase', 'precio'],
+        required: ['dicho', 'producto', 'nombre', 'unidad', 'cuantasBase', 'precio'],
       },
     },
     conteos: {
@@ -333,11 +369,12 @@ const AI_SCHEMA = {
         type: 'object',
         additionalProperties: false,
         properties: {
-          producto: { type: 'integer' },
+          dicho: { type: 'string' },
+          producto: { type: ['integer', 'null'] },
           presentacion: { type: ['integer', 'null'] },
           cantidad: { type: 'number' },
         },
-        required: ['producto', 'presentacion', 'cantidad'],
+        required: ['dicho', 'producto', 'presentacion', 'cantidad'],
       },
     },
     productosNuevos: {
@@ -359,7 +396,7 @@ const AI_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        properties: { dicho: { type: 'string' }, producto: { type: 'integer' } },
+        properties: { dicho: { type: 'string' }, producto: { type: ['integer', 'null'] } },
         required: ['dicho', 'producto'],
       },
     },
@@ -396,14 +433,16 @@ interface AiItem {
 
 interface AiPriceChange {
   dicho: string
-  producto: number
+  /** null = la IA no supo cuál: se busca con lo que dijo y se pregunta */
+  producto: number | null
   presentacion: number | null
   modo: 'FIJO' | 'MONTO' | 'PORCENTAJE'
   valor: number
 }
 
 interface AiNewPresentation {
-  producto: number
+  dicho: string
+  producto: number | null
   nombre: string
   unidad: AssistantUnit
   cuantasBase: number
@@ -411,7 +450,8 @@ interface AiNewPresentation {
 }
 
 interface AiCount {
-  producto: number
+  dicho: string
+  producto: number | null
   presentacion: number | null
   cantidad: number
 }
@@ -425,7 +465,7 @@ interface AiNewProduct {
 
 interface AiDeactivate {
   dicho: string
-  producto: number
+  producto: number | null
 }
 
 interface AiMovement {
@@ -452,127 +492,121 @@ export interface AiResult {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const intOrNull = (v: unknown) => (v === null ? null : isInt(v) ? v : undefined)
-const numOrNull = (v: unknown) => (v === null ? null : isNum(v) ? v : undefined)
-const strOrNull = (v: unknown) => (v === null ? null : typeof v === 'string' ? v : undefined)
 const unitOf = (v: unknown) => UNITS.find((u) => u === v)
 
-/** Revisa a mano lo que devolvió la IA (aunque el formato estricto ya lo exige) */
+/** Lo que no es un número entero válido cuenta como "sin identificar" */
+const intOr = (v: unknown) => (isInt(v) ? v : null)
+const numOr = (v: unknown) => (isNum(v) ? v : null)
+const strOr = (v: unknown) => (typeof v === 'string' ? v : null)
+
+/**
+ * Revisa a mano un producto de un movimiento. Es tolerante: si un dato viene
+ * mal o falta, queda como "sin identificar" (y luego se pregunta), en vez de
+ * perder toda la respuesta por un solo dato.
+ */
 function parseAiItem(it: unknown): AiItem | null {
-  if (!isObj(it) || typeof it.dicho !== 'string' || !isNum(it.cantidad)) return null
-  const producto = intOrNull(it.producto)
-  const presentacion = intOrNull(it.presentacion)
-  const costoUnitario = numOrNull(it.costoUnitario)
-  const precioUnitario = numOrNull(it.precioUnitario)
-  const precioTotal = numOrNull(it.precioTotal)
-  const nuevoNombre = strOrNull(it.nuevoNombre)
-  const nuevaUnidad = it.nuevaUnidad === null ? null : unitOf(it.nuevaUnidad)
-  const empaque = it.empaque === undefined ? null : strOrNull(it.empaque)
-  if (
-    producto === undefined ||
-    presentacion === undefined ||
-    costoUnitario === undefined ||
-    precioUnitario === undefined ||
-    precioTotal === undefined ||
-    nuevoNombre === undefined ||
-    nuevaUnidad === undefined ||
-    empaque === undefined ||
-    !Array.isArray(it.candidatos)
-  ) {
-    return null
-  }
+  if (!isObj(it)) return null
+  const dicho = strOr(it.dicho)?.trim() || strOr(it.nuevoNombre)?.trim() || ''
+  if (!dicho) return null
+  const cantidad = isNum(it.cantidad) && it.cantidad > 0 ? it.cantidad : 1
   return {
-    dicho: it.dicho,
-    producto,
-    presentacion,
-    cantidad: it.cantidad,
-    candidatos: it.candidatos.filter(isInt),
-    costoUnitario,
-    precioUnitario,
-    precioTotal,
-    nuevoNombre,
-    nuevaUnidad,
-    empaque,
+    dicho,
+    producto: intOr(it.producto),
+    presentacion: intOr(it.presentacion),
+    cantidad,
+    candidatos: Array.isArray(it.candidatos) ? it.candidatos.filter(isInt) : [],
+    costoUnitario: numOr(it.costoUnitario),
+    precioUnitario: numOr(it.precioUnitario),
+    precioTotal: numOr(it.precioTotal),
+    nuevoNombre: strOr(it.nuevoNombre),
+    nuevaUnidad: unitOf(it.nuevaUnidad) ?? null,
+    empaque: strOr(it.empaque),
   }
 }
 
-/** Revisa a mano lo que devolvió la IA (aunque el formato estricto ya lo exige) */
-function parseAiResult(raw: unknown): AiResult | null {
-  if (!isObj(raw) || !Array.isArray(raw.movimientos) || raw.movimientos.length > 12) return null
+/**
+ * Revisa a mano lo que devolvió la IA. Es tolerante: guarda todo lo que sí se
+ * entendió y anota lo que no, para que la pantalla lo pregunte.
+ * Solo devuelve null si la respuesta no es un objeto.
+ */
+export function parseAiResult(raw: unknown): AiResult | null {
+  if (!isObj(raw)) return null
   const tipos = ['ENTRADA', 'VENTA', 'SALIDA'] as const
   const pagos = ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] as const
+  const arr = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : [])
+  const observaciones: string[] = []
 
   const movimientos: AiMovement[] = []
   let itemCount = 0
-  for (const m of raw.movimientos) {
-    if (!isObj(m) || !Array.isArray(m.items)) return null
+  for (const m of arr(raw.movimientos, 12)) {
+    if (!isObj(m)) continue
     const tipo = tipos.find((t) => t === m.tipo)
-    const metodoPago = m.metodoPago === null ? null : pagos.find((p) => p === m.metodoPago)
-    const cliente = strOrNull(m.cliente)
-    const proveedor = strOrNull(m.proveedor)
-    const motivo = strOrNull(m.motivo)
-    if (!tipo || metodoPago === undefined || cliente === undefined || proveedor === undefined || motivo === undefined) {
-      return null
+    if (!tipo) {
+      observaciones.push('Una parte del mensaje no quedó clara si era entrada, venta o salida.')
+      continue
     }
     const items: AiItem[] = []
-    for (const it of m.items) {
+    for (const it of arr(m.items, 60 - itemCount)) {
       const parsed = parseAiItem(it)
-      if (!parsed) return null
-      items.push(parsed)
+      if (parsed) items.push(parsed)
     }
     itemCount += items.length
-    if (itemCount > 60) return null
-    if (items.length) movimientos.push({ tipo, items, metodoPago, cliente, proveedor, motivo })
+    if (!items.length) continue
+    movimientos.push({
+      tipo,
+      items,
+      metodoPago: pagos.find((p) => p === m.metodoPago) ?? null,
+      cliente: strOr(m.cliente),
+      proveedor: strOr(m.proveedor),
+      motivo: strOr(m.motivo),
+    })
   }
-
-  const arr = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : [])
 
   const cambiosPrecio: AiPriceChange[] = []
   for (const c of arr(raw.cambiosPrecio, 30)) {
-    if (!isObj(c) || !isInt(c.producto) || !isNum(c.valor) || typeof c.dicho !== 'string') continue
-    const presentacion = intOrNull(c.presentacion)
-    const modo = (['FIJO', 'MONTO', 'PORCENTAJE'] as const).find((m) => m === c.modo)
-    if (presentacion === undefined || !modo) continue
-    cambiosPrecio.push({ dicho: c.dicho, producto: c.producto, presentacion, modo, valor: c.valor })
+    if (!isObj(c) || !isNum(c.valor)) continue
+    const modo = (['FIJO', 'MONTO', 'PORCENTAJE'] as const).find((x) => x === c.modo)
+    if (!modo) continue
+    cambiosPrecio.push({ dicho: strOr(c.dicho) ?? '', producto: intOr(c.producto), presentacion: intOr(c.presentacion), modo, valor: c.valor })
   }
 
   const presentacionesNuevas: AiNewPresentation[] = []
   for (const p of arr(raw.presentacionesNuevas, 20)) {
-    if (!isObj(p) || !isInt(p.producto) || typeof p.nombre !== 'string' || !isNum(p.cuantasBase)) continue
-    const unidad = unitOf(p.unidad)
-    const precio = numOrNull(p.precio)
-    if (!unidad || precio === undefined) continue
-    presentacionesNuevas.push({ producto: p.producto, nombre: p.nombre, unidad, cuantasBase: p.cuantasBase, precio })
+    if (!isObj(p) || typeof p.nombre !== 'string' || !isNum(p.cuantasBase)) continue
+    const unidad = unitOf(p.unidad) ?? 'UNIDAD'
+    presentacionesNuevas.push({
+      dicho: strOr(p.dicho) ?? '',
+      producto: intOr(p.producto),
+      nombre: p.nombre,
+      unidad,
+      cuantasBase: p.cuantasBase,
+      precio: numOr(p.precio),
+    })
   }
 
   const conteos: AiCount[] = []
   for (const c of arr(raw.conteos, 30)) {
-    if (!isObj(c) || !isInt(c.producto) || !isNum(c.cantidad)) continue
-    const presentacion = intOrNull(c.presentacion)
-    if (presentacion === undefined) continue
-    conteos.push({ producto: c.producto, presentacion, cantidad: c.cantidad })
+    if (!isObj(c) || !isNum(c.cantidad)) continue
+    conteos.push({ dicho: strOr(c.dicho) ?? '', producto: intOr(c.producto), presentacion: intOr(c.presentacion), cantidad: c.cantidad })
   }
 
   const productosNuevos: AiNewProduct[] = []
   for (const p of arr(raw.productosNuevos, 10)) {
-    if (!isObj(p) || typeof p.nombre !== 'string' || typeof p.dicho !== 'string') continue
-    const unidad = unitOf(p.unidad)
-    const precio = numOrNull(p.precio)
-    if (!unidad || precio === undefined) continue
-    productosNuevos.push({ dicho: p.dicho, nombre: p.nombre, unidad, precio })
+    if (!isObj(p) || typeof p.nombre !== 'string' || !p.nombre.trim()) continue
+    productosNuevos.push({ dicho: strOr(p.dicho) ?? p.nombre, nombre: p.nombre, unidad: unitOf(p.unidad) ?? 'UNIDAD', precio: numOr(p.precio) })
   }
 
   const desactivar: AiDeactivate[] = []
   for (const d of arr(raw.desactivar, 10)) {
-    if (!isObj(d) || !isInt(d.producto) || typeof d.dicho !== 'string') continue
-    desactivar.push({ dicho: d.dicho, producto: d.producto })
+    if (!isObj(d)) continue
+    const dicho = strOr(d.dicho) ?? ''
+    const producto = intOr(d.producto)
+    if (producto === null && !dicho.trim()) continue
+    desactivar.push({ dicho, producto })
   }
 
   const consultas = arr(raw.consultas, 5).filter((c): c is string => typeof c === 'string' && c.trim() !== '')
-  const observaciones = arr(raw.observaciones, 10).filter((o): o is string => typeof o === 'string')
-
-  const pregunta = strOrNull(raw.pregunta)
-  if (pregunta === undefined) return null
+  for (const o of arr(raw.observaciones, 10)) if (typeof o === 'string') observaciones.push(o)
 
   return {
     movimientos,
@@ -583,7 +617,7 @@ function parseAiResult(raw: unknown): AiResult | null {
     desactivar,
     consultas,
     observaciones,
-    pregunta,
+    pregunta: strOr(raw.pregunta),
   }
 }
 
@@ -611,15 +645,15 @@ Reglas:
 2. Cada producto lleva su unidad base entre paréntesis y sus presentaciones como [n]nombre=cuántas unidades base trae. "presentacion" es el número n de la que mencionó (paquete, caja, rollo, unidad, kilo, par...). Si no lo dice, usa la marcada con *. Las presentaciones comparten el mismo stock.
 3. "cantidad" es cuántas de ESA presentación (si dijo "2 paquetes", cantidad 2 con la presentación paquete). Si no dijo cantidad, pon 1.
 4. NO ADIVINES el producto. Si lo que dijo encaja con dos o más productos del catálogo (por ejemplo dice "calamina JR" y hay de 1.80 m y de 3.60 m, o roja y galvanizada; o "un codo" y hay de distintas medidas), pon "producto" null, en "candidatos" los números de los posibles (máximo 6) y pregunta cuál en "pregunta" nombrando la diferencia ("¿La calamina JR es de 1.80 m o de 3.60 m?"). Solo elige uno si la medida, el color, el material o el precio que dijo encajan con uno solo.
-5. ANTES de proponer un producto nuevo, busca en el catálogo el mismo producto dicho de otra forma (plural, "2 pulgadas" = 2", con o sin "de", otra palabra para lo mismo, en caja o en paquete). Si hay uno igual o parecido, NO es nuevo: elígelo, o pon los parecidos en "candidatos". Solo si de verdad no hay nada parecido, en una VENTA o ENTRADA pon "producto" null, "candidatos" vacío, "nuevoNombre" = nombre corto y claro con su medida (ej. "Clavo de cemento 2 pulgadas") y "nuevaUnidad" = la unidad base más pequeña con que se vende (UNIDAD, METRO, LITRO, KILO...). Si no, "nuevoNombre" y "nuevaUnidad" en null.
+5. ANTES de proponer un producto nuevo, busca en el catálogo el mismo producto dicho de otra forma (plural, "2 pulgadas" = 2", con o sin "de", otra palabra para lo mismo, en caja o en paquete, o una marca mal escrita o mal dictada: "trooper" puede ser "truper", "serveza" es "cerveza"; mira también las PISTAS DEL BUSCADOR si vienen). Si hay uno igual o parecido, NO es nuevo: elígelo, o pon los parecidos en "candidatos". Solo si de verdad no hay nada parecido, en una VENTA o ENTRADA pon "producto" null, "candidatos" vacío, "nuevoNombre" = nombre corto y claro con su medida (ej. "Clavo de cemento 2 pulgadas") y "nuevaUnidad" = la unidad base más pequeña con que se vende (UNIDAD, METRO, LITRO, KILO...). Si no, "nuevoNombre" y "nuevaUnidad" en null.
 6. "empaque": si dijo un empaque que ese producto NO tiene en su lista de presentaciones (por ejemplo "una caja de clavos de 2 pulgadas" y el clavo solo se vende por kilo), elige el producto, deja "presentacion" en la marcada con *, pon "cantidad" = cuántos empaques dijo, y en "empaque" la palabra del empaque ("caja", "bolsa", "rollo"...). Pregunta en "pregunta" cuánto trae o pesa cada empaque ("¿Cuántos kilos trae la caja de clavos de 2"?"). Si lo que dijo existe como presentación, "empaque" null.
 7. "costoUnitario" es solo para ENTRADA: cuánto le costó CADA unidad de lo que dijo (si dijo "una caja a 150", 150 por caja). Si dice el costo total de varias, divídelo entre la cantidad. Si no lo dice, null.
 8. Precio de venta en una VENTA: si dice a cuánto vendió, "precioUnitario" es el precio de CADA unidad de la presentación, o "precioTotal" si dijo el precio de todo junto ("4 clavos a 2 soles" = precioTotal 2; "3 cintas a 12 cada una" = precioUnitario 12). Pon solo uno de los dos; si no dice precio, ambos null. Para ENTRADA o SALIDA ambos null.
-9. "cambiosPrecio": solo cuando pide cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (nuevo precio exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la presentación cuyo precio cambia, o null para la marcada con *. El precio de compra NO es un cambio de precio: va en costoUnitario. Si habla del mismo producto que llegó ("auméntale 3 soles a lo que estaba"), usa el mismo producto. Si no queda claro si habla del precio de compra o de venta, no lo pongas y pregunta.
-10. "presentacionesNuevas": solo si pide vender un producto existente en otra forma que no está en su lista ("también véndelo por caja de 25 kilos a 180"). "cuantasBase" = cuántas unidades base trae; "precio" = precio de esa presentación o null.
-11. "conteos": cuando dice cuánto HAY en total en la tienda ("conté 30 cintas", "quedan 2 rollos"). "cantidad" en la presentación indicada (null = la marcada con *). Contar no es una entrada ni una venta.
+9. "cambiosPrecio": solo cuando pide cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (nuevo precio exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la presentación cuyo precio cambia, o null para la marcada con *. El precio de compra NO es un cambio de precio: va en costoUnitario. Si habla del mismo producto que llegó ("auméntale 3 soles a lo que estaba"), usa el mismo producto. Si no queda claro si habla del precio de compra o de venta, no lo pongas y pregunta. Si no sabes de qué producto habla, pon "producto" null (con lo que dijo en "dicho") y se le preguntará cuál.
+10. "presentacionesNuevas": solo si pide vender un producto existente en otra forma que no está en su lista ("también véndelo por caja de 25 kilos a 180"). "cuantasBase" = cuántas unidades base trae; "precio" = precio de esa presentación o null; "dicho" = lo que dijo del producto; si no sabes cuál es, "producto" null.
+11. "conteos": cuando dice cuánto HAY en total en la tienda ("conté 30 cintas", "quedan 2 rollos"). "cantidad" en la presentación indicada (null = la marcada con *). Contar no es una entrada ni una venta. "dicho" = lo que dijo del producto; si no sabes cuál es, "producto" null.
 12. "productosNuevos": solo si pide registrar un producto sin que haya llegado ni se haya vendido ("agrega el producto foco LED de 9 watts a 8 soles"). Revisa la regla 5 antes. "precio" = precio de venta o null.
-13. "desactivar": solo si pide quitar, borrar o eliminar un producto del catálogo ("ya no vendemos arena fina, quítala"). "producto" = su número. Si no queda claro cuál, no lo pongas y pregunta.
+13. "desactivar": solo si pide quitar, borrar o eliminar un producto del catálogo ("ya no vendemos arena fina, quítala"). "producto" = su número; si no queda claro cuál, "producto" null con lo que dijo en "dicho".
 14. "consultas": si PREGUNTA precios o qué hay ("¿a cuánto está el clavo?", "¿qué calaminas hay?", "precio del cemento"), pon en "consultas" las palabras de lo que busca ("clavo", "calamina roja", "cemento"). Una consulta no guarda nada y no es una venta.
 15. "observaciones": anota en frases cortas lo que no quede claro para revisarlo después: unidades o precios raros ("vendió 4 clavos de cemento a 2 soles, revisar si se venden por unidad"), un producto nuevo con medida dudosa, o una cantidad aproximada. Si todo está claro, lista vacía.
 16. En cada movimiento, "metodoPago" solo para VENTA: EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE). Si no lo dice, null.
@@ -632,42 +666,91 @@ export interface ChatTurn {
   content: string
 }
 
+/**
+ * Pistas para la IA: palabras del mensaje que no están igual en el catálogo
+ * pero suenan o se escriben parecido a una que sí está (el dictado escribe
+ * "trooper" y el catálogo dice "truper"). Sirven para cualquier producto.
+ */
+export function hintsForPrompt(text: string, catalog: CatalogProduct[]): string | null {
+  const hints = wordHints(text, catalog)
+  if (!hints.length) return null
+  const lines = hints.map((h) => `- "${h.said}" se parece a "${h.word}" (productos ${h.products.map((n) => `#${n}`).join(', ')})`)
+  return `PISTAS DEL BUSCADOR (no las escribió la persona; el dictado o la escritura pueden cambiar letras):\n${lines.join('\n')}\nSi encaja con lo que dijo, usa ese producto del catálogo en vez de crear uno nuevo. Si dudas, pon esos números en "candidatos" y pregunta.`
+}
+
+function parseContent(content: unknown): AiResult | null {
+  if (typeof content !== 'string') return null
+  try {
+    return parseAiResult(JSON.parse(content))
+  } catch {
+    // A veces viene con texto alrededor: tomar el primer objeto JSON
+    const start = content.indexOf('{')
+    const end = content.lastIndexOf('}')
+    if (start < 0 || end <= start) return null
+    try {
+      return parseAiResult(JSON.parse(content.slice(start, end + 1)))
+    } catch {
+      return null
+    }
+  }
+}
+
 export async function interpretText(text: string, catalog: CatalogProduct[], history: ChatTurn[] = []): Promise<AiResult> {
   const key = groqKey()
   const model = process.env.GROQ_MODEL?.trim() || DEFAULT_CHAT_MODEL
+  const hints = hintsForPrompt(text, catalog)
 
-  const body = {
+  const bodyFor = (strict: boolean) => ({
     model,
     messages: [
       { role: 'system', content: `${SYSTEM_PROMPT}\n\nCATÁLOGO:\n${catalogForPrompt(catalog)}` },
       ...history.map((t) => ({ role: t.role, content: t.content })),
+      ...(hints ? [{ role: 'system', content: hints }] : []),
       { role: 'user', content: text },
     ],
     response_format: {
       type: 'json_schema',
-      json_schema: { name: 'movimiento_inventario', strict: true, schema: AI_SCHEMA },
+      json_schema: { name: 'movimiento_inventario', strict, schema: AI_SCHEMA },
     },
     reasoning_effort: 'low',
     max_completion_tokens: 4000,
-  }
-
-  const res = await fetch(`${GROQ_BASE}/chat/completions`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000),
   })
-  if (!res.ok) await groqFailure(res)
 
-  const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> }
-  const content = data.choices?.[0]?.message?.content
-  let parsed: unknown
-  try {
-    parsed = typeof content === 'string' ? JSON.parse(content) : null
-  } catch {
-    parsed = null
+  const call = async (strict: boolean) => {
+    const res = await fetch(`${GROQ_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(bodyFor(strict)),
+      signal: AbortSignal.timeout(45_000),
+    })
+    const raw = await res.text().catch(() => '')
+    return { status: res.status, ok: res.ok, raw }
   }
-  const result = parseAiResult(parsed)
+
+  // 1) Formato estricto. Si Groq lo rechaza por un dato fuera de formato (por
+  //    ejemplo un producto sin identificar), se usa lo que la IA sí generó.
+  let r = await call(true)
+  if (!r.ok && isFormatRejection(r.status, r.raw)) {
+    console.warn('[asistente] Groq rechazó el formato; se recupera lo generado o se reintenta')
+    try {
+      const err = JSON.parse(r.raw) as { error?: { failed_generation?: unknown } }
+      const recovered = parseContent(err.error?.failed_generation)
+      if (recovered) return recovered
+    } catch {
+      // seguir con el reintento
+    }
+    // 2) Reintento una vez sin exigir el formato exacto: lo revisamos a mano
+    r = await call(false)
+  }
+  if (!r.ok) groqFailureFrom(r.status, r.raw)
+
+  let content: unknown = null
+  try {
+    content = (JSON.parse(r.raw) as { choices?: Array<{ message?: { content?: unknown } }> }).choices?.[0]?.message?.content
+  } catch {
+    content = null
+  }
+  const result = parseContent(content)
   if (!result) {
     console.error('[asistente] Respuesta de IA con formato inesperado')
     throw new AssistantError('No pude entender bien. Intenta decirlo de otra forma.', 502, 'BAD_AI_OUTPUT')
@@ -831,6 +914,20 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
   const ambiguous = new Map<string, { key: string; candidates: CatalogProduct[] }>()
   /** Lo que dijo y la pantalla tiene que preguntar aunque la IA no lo haya preguntado */
   const serverAsks: string[] = []
+  /** Preguntas para lo que la IA no identificó (conteos, presentaciones, quitar): se contestan en el chat */
+  const extraAsks: string[] = []
+  const quote = (t: string) => `“${t.trim().slice(0, 60)}”`
+  const listNames = (ps: CatalogProduct[]) =>
+    ps.length === 1 ? ps[0].name : `${ps.slice(0, -1).map((p) => p.name).join(', ')} o ${ps[ps.length - 1].name}`
+  /** Pregunta por un producto que la IA no supo, ofreciendo los parecidos */
+  const askWhich = (what: string, said: string) => {
+    const options = said.trim() ? findSimilar(said, said, catalog, 4) : []
+    extraAsks.push(
+      options.length
+        ? `¿${what} ${quote(said)}? Puede ser: ${listNames(options)}.`
+        : `¿${what}${said.trim() ? ` ${quote(said)}` : ''}? No lo encontré en el catálogo; dime su nombre como está en la lista.`
+    )
+  }
 
   const buildItem = (it: AiItem, tipo: AssistantType, key: string): ProposalItem => {
     const product = byNumber(it.producto)
@@ -949,9 +1046,35 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
 
   const priceChanges: ProposalPriceChange[] = []
   ai.cambiosPrecio.forEach((c, index) => {
-    const aiProduct = byNumber(c.producto)
-    if (!aiProduct) return
     const said = c.dicho.slice(0, 120)
+    const aiProduct = byNumber(c.producto)
+    if (!aiProduct) {
+      // La IA no supo cuál: buscar parecidos y que la persona elija
+      const candidates = said.trim() ? findSimilar(said, said, catalog, 6) : []
+      if (!candidates.length) {
+        askWhich('A qué producto le cambio el precio', said)
+        return
+      }
+      if (!canManage) {
+        addNote(`Pidió cambiar un precio: "${said}" (puede ser ${listNames(candidates.slice(0, 3))})`, null)
+        return
+      }
+      priceChanges.push({
+        key: `p${index}`,
+        said,
+        product: null,
+        candidates,
+        linkedItemKey: null,
+        mode: c.modo,
+        value: c.valor,
+        presentationId: null,
+        targetName: '',
+        targetFactor: 1,
+        oldPrice: 0,
+        newPrice: 0,
+      })
+      return
+    }
     // Si el producto está por elegir (o hay varios parecidos), el precio se calcula al elegir
     const linked = ambiguous.get(aiProduct.id)
     const siblings = linked ? [] : findSiblings(aiProduct, c.dicho, catalog)
@@ -1014,7 +1137,11 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
   ai.presentacionesNuevas.forEach((p, index) => {
     const product = byNumber(p.producto)
     const name = p.nombre.trim().toUpperCase().slice(0, 40)
-    if (!product || !name || !(p.cuantasBase > 0)) return
+    if (!name || !(p.cuantasBase > 0)) return
+    if (!product) {
+      askWhich(`A qué producto le agrego la forma de venta ${name.toLowerCase()}`, p.dicho)
+      return
+    }
     if (product.presentations.some((pr) => pr.name.toUpperCase() === name)) return
     const price = p.precio !== null && p.precio > 0 ? round2(p.precio) : null
     if (!canManage) {
@@ -1037,7 +1164,11 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
   const counts: ProposalCount[] = []
   ai.conteos.forEach((c, index) => {
     const product = byNumber(c.producto)
-    if (!product || !(c.cantidad >= 0)) return
+    if (!(c.cantidad >= 0)) return
+    if (!product) {
+      askWhich(`Qué producto contaste (${fmtNum(c.cantidad)})`, c.dicho)
+      return
+    }
     const pres = presentationAt(product, c.presentacion)
     if (!canManage) {
       addNote(
@@ -1067,7 +1198,11 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
   const seenOff = new Set<string>()
   ai.desactivar.forEach((d, index) => {
     const product = byNumber(d.producto)
-    if (!product || seenOff.has(product.id)) return
+    if (!product) {
+      askWhich('Qué producto quito del catálogo', d.dicho)
+      return
+    }
+    if (seenOff.has(product.id)) return
     seenOff.add(product.id)
     if (!canManage) {
       addNote(`Pidió quitar del catálogo ${product.name}: "${d.dicho.slice(0, 120)}"`, product.id)
@@ -1089,6 +1224,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
         ? `Antes de guardar, dime cuál es “${serverAsks[0].slice(0, 60)}”: hay varios parecidos.`
         : 'Antes de guardar, dime cuáles son: hay productos con varios parecidos.'
   }
+  if (extraAsks.length) question = [question, ...extraAsks.slice(0, 3)].filter(Boolean).join(' ').slice(0, 700)
 
   return {
     movements,

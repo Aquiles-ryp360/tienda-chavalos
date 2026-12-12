@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
+    "test": "tsx --test ../../../Backend/API/__tests__/*.test.ts",
     "schema:sync": "node scripts/sync-schema.mjs",
     "prisma:generate": "npm run schema:sync && prisma generate --schema=prisma/schema.prisma",
     "prisma:studio": "npm run schema:sync && prisma studio --schema=prisma/schema.prisma",
