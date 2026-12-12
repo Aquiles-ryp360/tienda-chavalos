@@ -1,0 +1,23 @@
+.container { width: 100%; max-width: 900px; margin: 0 auto; padding: var(--space-4); padding-bottom: 96px; }
+.title { font-size: var(--font-2xl); font-weight: var(--font-extrabold); color: var(--text); margin: 0 0 var(--space-4) 0; }
+.subtitle { font-size: var(--font-xl); font-weight: var(--font-bold); color: var(--text); margin: var(--space-6) 0 var(--space-3) 0; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.label { font-weight: var(--font-semibold); color: var(--text); }
+.input { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 16px; background: var(--card); color: var(--text); }
+.results { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.resultBtn { width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; color: var(--text); font-size: 15px; }
+.resultBtn small { color: var(--text-secondary); }
+.item { border: 1px dashed var(--border); border-radius: 8px; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.itemHead { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.row { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+.row > * { flex: 1 1 140px; }
+.unit { color: var(--text-secondary); }
+.remove { background: none; border: 0; font-size: 18px; cursor: pointer; color: var(--text-secondary); }
+.confirm { background: var(--bg); border-radius: 8px; padding: var(--space-3); }
+.confirm ol { margin: var(--space-2) 0; padding-left: 1.25rem; }
+.ok { color: #15803d; font-weight: var(--font-semibold); }
+.error { color: #b91c1c; font-weight: var(--font-semibold); }
+.empty { color: var(--text-secondary); }
+.history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.lines { margin: 0; padding-left: 1.25rem; }
+.voided { opacity: 0.6; }

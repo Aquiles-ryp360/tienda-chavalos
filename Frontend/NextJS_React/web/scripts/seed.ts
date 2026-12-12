@@ -4,6 +4,12 @@ import bcrypt from 'bcrypt'
 const prisma = new PrismaClient()
 
 async function main() {
+  // El seed BORRA todos los datos. Nunca correrlo contra la base de producción.
+  const dbUrl = `${process.env.DATABASE_URL ?? ''} ${process.env.DIRECT_URL ?? ''}`
+  if (/supabase\.(co|com)|pooler\.supabase/i.test(dbUrl) && process.env.ALLOW_DESTRUCTIVE_SEED !== 'si') {
+    throw new Error('Seed bloqueado: DATABASE_URL apunta a Supabase (producción). El seed borra todos los datos.')
+  }
+
   console.log('🌱 Iniciando seed...')
 
   // Limpiar datos existentes
