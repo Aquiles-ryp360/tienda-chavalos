@@ -48,6 +48,7 @@ export async function POST(request: NextRequest) {
     }
 
     let text = ''
+    let rawHistory: unknown = []
     const contentType = request.headers.get('content-type') || ''
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData()
@@ -56,10 +57,19 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'No llegó el audio.' }, { status: 400 })
       }
       const name = audio instanceof File && audio.name ? audio.name : 'audio.webm'
+      const h = form.get('history')
+      if (typeof h === 'string') {
+        try {
+          rawHistory = JSON.parse(h)
+        } catch {
+          rawHistory = []
+        }
+      }
       text = await assistant.transcribeAudio(audio, name, catalog)
     } else {
-      const body = (await request.json().catch(() => ({}))) as { text?: unknown }
+      const body = (await request.json().catch(() => ({}))) as { text?: unknown; history?: unknown }
       text = typeof body.text === 'string' ? body.text.trim() : ''
+      rawHistory = body.history ?? []
       if (!text) return NextResponse.json({ error: 'Escribe o graba lo que pasó.' }, { status: 400 })
     }
 
@@ -67,7 +77,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'El mensaje es muy largo. Divídelo en partes.' }, { status: 400 })
     }
 
-    const ai = await assistant.interpretText(text, catalog)
+    // Conversación previa (desde el último guardado): lo que escribió y el resumen de lo pendiente
+    const history: assistant.ChatTurn[] = (Array.isArray(rawHistory) ? rawHistory : [])
+      .filter(
+        (t): t is { role: 'user' | 'assistant'; content: string } =>
+          typeof t === 'object' &&
+          t !== null &&
+          ((t as { role?: unknown }).role === 'user' || (t as { role?: unknown }).role === 'assistant') &&
+          typeof (t as { content?: unknown }).content === 'string'
+      )
+      .slice(-12)
+      .map((t) => ({ role: t.role, content: t.content.slice(0, 3000) }))
+
+    const ai = await assistant.interpretText(text, catalog, history)
     const canManage = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
     const proposal = assistant.buildProposal(ai, catalog, canManage)
 

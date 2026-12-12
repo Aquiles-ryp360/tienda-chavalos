@@ -20,8 +20,8 @@ export const dynamic = 'force-dynamic'
  * presentaciones nuevas → cambios de precio → conteos → observaciones.
  * Si algo falla a mitad, responde 207 con lo que sí se guardó.
  *
- * Cambiar precios guardados, agregar presentaciones y contar stock: solo
- * administradores. Productos nuevos, precio distinto en una venta y
+ * Cambiar precios guardados, agregar presentaciones, contar stock y quitar
+ * (desactivar) productos: solo administradores. Productos nuevos, precio distinto en una venta y
  * observaciones: cualquier persona de la tienda.
  */
 const Unit = z.enum(['UNIDAD', 'METRO', 'LITRO', 'KILO', 'CAJA', 'PAQUETE', 'ROLLO'])
@@ -91,6 +91,11 @@ const ConfirmSchema = z.object({
     .array(z.object({ text: z.string().trim().min(1).max(300), productId: Id.nullable().optional() }))
     .max(20)
     .default([]),
+  newProducts: z
+    .array(z.object({ name: z.string().trim().min(2).max(120), unit: Unit, price: Money }))
+    .max(10)
+    .default([]),
+  deactivations: z.array(z.object({ productId: Id })).max(10).default([]),
 })
 
 type Line = { name: string; text: string }
@@ -134,7 +139,15 @@ export async function POST(request: NextRequest) {
     const movements = [...data.movements].sort((x, y) => ORDER[x.type] - ORDER[y.type])
     const allItems = movements.flatMap((m) => m.items)
 
-    if (!allItems.length && !data.priceChanges.length && !data.newPresentations.length && !data.counts.length && !data.notes.length) {
+    if (
+      !allItems.length &&
+      !data.priceChanges.length &&
+      !data.newPresentations.length &&
+      !data.counts.length &&
+      !data.notes.length &&
+      !data.newProducts.length &&
+      !data.deactivations.length
+    ) {
       return NextResponse.json({ error: 'No hay nada para guardar.' }, { status: 400 })
     }
     if (allItems.length > 50) {
@@ -155,10 +168,22 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Escribe el motivo de la salida (por ejemplo: se rompió).' }, { status: 400 })
       }
     }
-    if (!isAdmin && (data.priceChanges.length || data.newPresentations.length || data.counts.length)) {
+    if (!isAdmin && (data.priceChanges.length || data.newPresentations.length || data.counts.length || data.deactivations.length)) {
       return NextResponse.json(
-        { error: 'Solo un administrador puede cambiar precios, presentaciones o el stock contado.' },
+        { error: 'Solo un administrador puede cambiar precios, presentaciones, el stock contado o quitar productos.' },
         { status: 403 }
+      )
+    }
+    const usedIds = new Set([
+      ...allItems.map((i) => i.productId).filter(Boolean),
+      ...data.priceChanges.map((c) => c.productId),
+      ...data.newPresentations.map((p) => p.productId),
+      ...data.counts.map((c) => c.productId),
+    ])
+    if (data.deactivations.some((d) => usedIds.has(d.productId))) {
+      return NextResponse.json(
+        { error: 'No puedes quitar un producto que estás usando en el mismo mensaje.' },
+        { status: 400 }
       )
     }
 
@@ -305,6 +330,22 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // 2. Productos nuevos sueltos (sin entrada ni venta)
+    for (const np of data.newProducts) {
+      const created = await actions.createQuickProduct({ name: np.name, unit: np.unit, price: np.price, initialStock: 0 })
+      touchedProducts = true
+      lines.push({
+        name: created.name,
+        text: created.created ? `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)} · stock 0` : 'ya existía, no se creó otro',
+      })
+      if (created.created) {
+        autoNotes.push({
+          text: `Producto nuevo creado con el asistente: ${created.name} (${np.unit.toLowerCase()}, ${money(np.price)}). Revisar unidad, presentaciones y stock.`,
+          productId: created.id,
+        })
+      }
+    }
+
     // 3. Presentaciones nuevas
     if (data.newPresentations.length) {
       const added = await actions.addPresentations(
@@ -334,6 +375,18 @@ export async function POST(request: NextRequest) {
         lines.push({
           name: c.productName,
           text: `contado: ${fmt(c.newStock)} ${c.unit.toLowerCase()} (antes ${fmt(c.previousStock)})`,
+        })
+      }
+    }
+
+    // 5b. Quitar (desactivar) productos
+    if (data.deactivations.length) {
+      const off = await actions.deactivateProducts(data.deactivations.map((d) => d.productId))
+      touchedProducts = true
+      for (const d of off) {
+        lines.push({
+          name: d.name,
+          text: `quitado del catálogo${d.stock > 0 ? ` (tenía ${fmt(d.stock)} en stock)` : ''}; el historial se guarda`,
         })
       }
     }
