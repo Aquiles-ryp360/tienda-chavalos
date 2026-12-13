@@ -370,8 +370,10 @@ export function summaryText(s: ChatState, p: Proposal): string {
     L.push('')
   }
   for (const c of p.priceChanges) {
-    if (c.product) L.push(`💲 Precio de ${c.product.name} (${c.targetName.toLowerCase()}): ${money(c.oldPrice)} → ${money(c.newPrice)}`)
-    else L.push(`💲 Cambio de precio de “${cut(c.said, 50)}” (falta elegir cuál)`)
+    if (c.product) {
+      const which = c.targetFactor !== 1 ? ` (${c.targetName.toLowerCase()})` : ''
+      L.push(`💲 ${c.product.name}${which}: ${money(c.oldPrice)} → ${money(c.newPrice)}`)
+    } else L.push(`💲 Cambio de precio de “${cut(c.said, 40)}” (falta elegir cuál)`)
   }
   for (const r of p.newPresentations)
     L.push(`📦 Nueva forma de venta de ${r.product.name}: ${r.name}, trae ${fmtQty(r.factor)} ${r.product.unit.toLowerCase()}${r.price !== null ? `, a ${money(r.price)}` : ''}`)
@@ -444,8 +446,10 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   }
   const pc = p.priceChanges.find((c) => !c.product)
   if (pc) {
-    const rows = pc.candidates.slice(0, 8).map((c, i) => [{ label: cut(c.name, 60), data: `q:${pc.key}:${i}` }])
-    return ask(`¿A cuál le cambio el precio? (“${cut(pc.said, 60)}”)`, rows)
+    const rows = pc.candidates
+      .slice(0, 8)
+      .map((c, i) => [{ label: cut(`${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`, 60), data: `q:${pc.key}:${i}` }])
+    return ask('¿A cuál le cambio el precio?', rows)
   }
   // 2. No encontrado
   const missing = all.find((e) => e.it.status === 'no_encontrado')
@@ -547,7 +551,7 @@ export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []
   parts.push(ev.summary)
   if (ev.ready) {
     if (p?.question) parts.push(p.question)
-    parts.push('¿Lo guardo? Toca Guardar o responde “sí”. Si algo está mal, dímelo y lo corrijo.')
+    parts.push('¿Lo guardo?')
   } else if (ev.question) {
     parts.push(ev.question)
   }

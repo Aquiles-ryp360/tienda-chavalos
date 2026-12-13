@@ -122,7 +122,9 @@ export function findSiblings<T extends MatchProduct>(picked: T, said: string, ca
   const pickedWords = new Set(nameTokens(picked))
   const head = headOf(nameTokens(picked))
   if (!head) return []
-  const matched = [...new Set(tokens(said))].filter((w) => pickedWords.has(w))
+  // Palabras del nombre elegido que la persona dijo, igual o parecidas ("trupe" → truper)
+  const saidWords = [...new Set(tokens(said))]
+  const matched = [...pickedWords].filter((w) => saidWords.some((x) => x === w || wordSimilarity(x, w) >= 0.75))
   if (!matched.includes(head)) return []
   return catalog.filter((q) => {
     if (q.id === picked.id) return false

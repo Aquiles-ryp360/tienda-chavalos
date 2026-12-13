@@ -250,7 +250,7 @@ export async function handleText(
     const catalog = await assistant.loadCatalog()
     if (!catalog.length) return { text: 'No hay productos activos en el catálogo.' }
     const ai = await assistant.interpretText(clean, catalog, historyForAi(s))
-    const proposal = assistant.buildProposal(ai, catalog, isAdmin)
+    const proposal = assistant.buildProposal(ai, catalog, isAdmin, clean)
     rememberUserText(s, clean)
     let reply: ChatReply
     if (proposal.keepPending) {
