@@ -96,5 +96,5 @@ test('cuando sí pregunta, los botones muestran el precio actual de cada uno', (
   loadProposal(s, buildProposal(precio('pala', 1, 36), CATALOG, true, 'a la pala ponle 36'), true)
   const reply = replyFor(s, true)
   assert.match(reply.text, /¿A cuál le cambio el precio\?$/)
-  assert.equal(reply.buttons?.[0]?.[0]?.label, 'pala truper · S/ 34.97')
+  assert.equal(reply.buttons?.[0]?.[0]?.label, '1. pala truper · S/ 34.97', 'con el mismo número que su fila en la tabla')
 })
