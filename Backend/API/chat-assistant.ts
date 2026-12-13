@@ -7,12 +7,16 @@ import {
   answerAwaiting,
   applyButton,
   buildPayload,
+  conversationReply,
+  dropProposal,
   emptyState,
   evaluate,
   historyForAi,
   isNo,
   isYes,
   loadProposal,
+  pruneTalk,
+  rememberReply,
   rememberUserText,
   replyFor,
   savedText,
@@ -167,6 +171,12 @@ export interface SaveHooks {
   onSaved?: (result: SaveResult) => void
 }
 
+/** Guarda el borrador si queda algo pendiente o una charla reciente; si no, lo borra */
+async function persist(contactId: string, state: ChatState, isAdmin: boolean, existed: boolean) {
+  if (evaluate(state, isAdmin).hasContent || state.history.length) await saveDraft(contactId, state)
+  else if (existed) await clearDraft(contactId)
+}
+
 async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks): Promise<ChatReply> {
   const isAdmin = isAdminRole(contact.user.role)
   if (!evaluate(draft.state, isAdmin).ready) return replyFor(draft.state, isAdmin)
@@ -175,7 +185,15 @@ async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks):
   }
   const result = await saveConfirmed(buildPayload(draft.state), contact.user)
   hooks.onSaved?.(result)
-  if (result.status === 201 || result.status === 207) return { text: savedText(result.body) }
+  if (result.status === 201 || result.status === 207) {
+    const text = savedText(result.body)
+    // Lo guardado se suelta, pero la charla sigue (para preguntas como "¿y cuánto quedó?")
+    const s = draft.state
+    dropProposal(s)
+    rememberReply(s, text)
+    await saveDraft(contact.id, s).catch(() => undefined)
+    return { text }
+  }
   // No se guardó nada: se devuelve el borrador para corregir
   await saveDraft(contact.id, draft.state)
   const again = replyFor(draft.state, isAdmin)
@@ -184,6 +202,8 @@ async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks):
     buttons: again.buttons,
   }
 }
+
+const CANCELLED_TEXT = 'Listo, no guardé nada. Cuéntame otra cosa cuando quieras.'
 
 function friendlyError(error: unknown): string {
   if (error instanceof assistant.AssistantError) return error.message
@@ -205,10 +225,14 @@ export async function handleText(
   if (!clean) return { text: HELP_TEXT }
   const draft = await loadDraft(contact.id)
   const s = draft.state
+  pruneTalk(s)
 
   if (s.proposal && isNo(clean)) {
-    await clearDraft(contact.id)
-    return { text: 'Listo, no guardé nada. Cuéntame otra cosa cuando quieras.' }
+    dropProposal(s)
+    rememberUserText(s, clean)
+    rememberReply(s, CANCELLED_TEXT)
+    await persist(contact.id, s, isAdmin, Boolean(draft.updatedAt))
+    return { text: CANCELLED_TEXT }
   }
   if (s.proposal && isYes(clean)) return doSave(contact, draft, opts)
 
@@ -220,17 +244,27 @@ export async function handleText(
     return reply
   }
 
-  // Todo lo demás lo interpreta la IA, con la conversación desde el último guardado
+  // Todo lo demás lo interpreta la IA, con la charla reciente y lo pendiente
   try {
     if (!assistant.hasGroqKey()) return { text: 'Falta la clave de la IA en el servidor. Avísale al administrador.' }
     const catalog = await assistant.loadCatalog()
     if (!catalog.length) return { text: 'No hay productos activos en el catálogo.' }
     const ai = await assistant.interpretText(clean, catalog, historyForAi(s))
+    const proposal = assistant.buildProposal(ai, catalog, isAdmin)
     rememberUserText(s, clean)
-    const warnings = loadProposal(s, assistant.buildProposal(ai, catalog, isAdmin), isAdmin)
-    const reply = replyFor(s, isAdmin, warnings)
-    if (evaluate(s, isAdmin).hasContent) await saveDraft(contact.id, s)
-    else if (draft.updatedAt) await clearDraft(contact.id)
+    let reply: ChatReply
+    if (proposal.keepPending) {
+      // Pregunta o charla: se responde y lo pendiente queda igual
+      reply = conversationReply(s, proposal, isAdmin)
+    } else {
+      if (!s.proposal) s.userTexts = []
+      s.userTexts.push(clean.slice(0, 1000))
+      const warnings = loadProposal(s, proposal, isAdmin)
+      reply = replyFor(s, isAdmin, warnings)
+      if (proposal.answer) reply.text = `${proposal.answer}\n\n${reply.text}`
+    }
+    rememberReply(s, reply.text)
+    await persist(contact.id, s, isAdmin, Boolean(draft.updatedAt))
     if (opts.fromAudio) reply.text = `🎤 Entendí: “${clean.slice(0, 300)}”\n\n${reply.text}`
     return reply
   } catch (error) {
@@ -260,8 +294,11 @@ export async function handleButton(contact: ContactWithUser, data: string, hooks
   const isAdmin = isAdminRole(contact.user.role)
   const draft = await loadDraft(contact.id)
   if (data === 'x') {
-    if (draft.updatedAt) await clearDraft(contact.id)
-    return { text: 'Listo, no guardé nada. Cuéntame otra cosa cuando quieras.' }
+    pruneTalk(draft.state)
+    dropProposal(draft.state)
+    rememberReply(draft.state, CANCELLED_TEXT)
+    await persist(contact.id, draft.state, isAdmin, Boolean(draft.updatedAt))
+    return { text: CANCELLED_TEXT }
   }
   if (!draft.state.proposal) return { text: 'Eso ya se guardó, se canceló o venció. Cuéntame de nuevo qué pasó.' }
   if (data === 'g') return doSave(contact, draft, hooks)

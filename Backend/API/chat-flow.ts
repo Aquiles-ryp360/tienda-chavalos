@@ -53,7 +53,14 @@ export interface ChatState {
   newOk: Record<string, true>
   reason: Record<string, string>
   awaiting: Awaiting
+  /** Última vez que se habló (ms): la charla se olvida a los 15 minutos */
+  talkAt?: number
 }
+
+/** La charla (preguntas y respuestas) se recuerda 15 minutos */
+export const TALK_MINUTES = 15
+/** Cuántos mensajes de la charla se recuerdan (de la persona y del bot) */
+export const TALK_TURNS = 6
 
 export function emptyState(): ChatState {
   return {
@@ -381,6 +388,14 @@ export function summaryText(s: ChatState, p: Proposal): string {
   return L.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+function stockText(prod: CatalogProduct) {
+  const units: Record<string, string> = { UNIDAD: 'unidades', KILO: 'kilos', METRO: 'metros', LITRO: 'litros' }
+  const unit = units[prod.unit] ?? prod.unit.toLowerCase()
+  const big = prod.presentations.find((x) => x.factor > 1)
+  const inBig = big && prod.stock > 0 ? ` (${fmtQty(Math.floor((prod.stock / big.factor) * 10) / 10)} ${big.name.toLowerCase()} de ${fmtQty(big.factor)})` : ''
+  return `hay ${fmtQty(prod.stock)} ${unit}${inBig}`
+}
+
 function lookupText(p: Proposal): string {
   const L: string[] = []
   for (const l of p.lookups) {
@@ -395,7 +410,7 @@ function lookupText(p: Proposal): string {
         .slice(0, 2)
         .map((x) => `${x.name.toLowerCase()} ${money(x.price)}`)
       L.push(
-        `• ${prod.name}: ${money(prod.basePrice)} por ${prod.unit.toLowerCase()}${extra.length ? ` (${extra.join(', ')})` : ''} · hay ${fmtQty(prod.stock)}`
+        `• ${prod.name}: ${money(prod.basePrice)} por ${prod.unit.toLowerCase()}${extra.length ? ` (${extra.join(', ')})` : ''} · ${stockText(prod)}`
       )
     }
   }
@@ -556,17 +571,67 @@ export function loadProposal(s: ChatState, raw: Proposal, isAdmin: boolean): str
   return warnings
 }
 
-/** Agrega lo que escribió a la conversación para la IA */
-export function historyForAi(s: ChatState): ChatTurn[] {
-  const h = [...s.history]
-  if (s.proposal) h.push({ role: 'assistant', content: describeState(s) })
-  return h.slice(-12)
+/** Olvida la charla si pasaron más de 15 minutos desde el último mensaje */
+export function pruneTalk(s: ChatState, now = Date.now()) {
+  if (s.talkAt && now - s.talkAt > TALK_MINUTES * 60_000) {
+    s.history = []
+    s.talkAt = undefined
+  }
 }
 
-export function rememberUserText(s: ChatState, text: string) {
-  s.userTexts.push(text.slice(0, 1000))
-  s.history.push({ role: 'user', content: text.slice(0, 3000) })
-  if (s.history.length > 12) s.history = s.history.slice(-12)
+/** La conversación para la IA: la charla reciente y, al final, lo pendiente */
+export function historyForAi(s: ChatState, now = Date.now()): ChatTurn[] {
+  pruneTalk(s, now)
+  const h = s.history.slice(-TALK_TURNS)
+  if (s.proposal) h.push({ role: 'assistant', content: describeState(s) })
+  return h
+}
+
+function pushTurn(s: ChatState, turn: ChatTurn, now: number) {
+  s.history.push(turn)
+  if (s.history.length > TALK_TURNS) s.history = s.history.slice(-TALK_TURNS)
+  s.talkAt = now
+}
+
+/** Agrega lo que escribió a la conversación */
+export function rememberUserText(s: ChatState, text: string, now = Date.now()) {
+  pushTurn(s, { role: 'user', content: text.slice(0, 600) }, now)
+}
+
+/** Agrega lo que respondió el bot (corto) a la conversación */
+export function rememberReply(s: ChatState, text: string, now = Date.now()) {
+  if (text.trim()) pushTurn(s, { role: 'assistant', content: text.slice(0, 500) }, now)
+}
+
+/** Suelta lo pendiente (cancelado o guardado) pero sigue recordando la charla */
+export function dropProposal(s: ChatState) {
+  s.proposal = null
+  s.awaiting = null
+  s.userTexts = []
+  s.chosen = {}
+  s.packSize = {}
+  s.packSkip = {}
+  s.price = {}
+  s.newOk = {}
+  s.reason = {}
+}
+
+/**
+ * Respuesta a una pregunta o charla: no cambia lo pendiente. Si hay algo
+ * pendiente de guardar, se recuerda debajo con sus botones.
+ */
+export function conversationReply(s: ChatState, p: Proposal, isAdmin: boolean): ChatReply {
+  const parts: string[] = []
+  if (p.answer) parts.push(p.answer)
+  const looks = lookupText(p)
+  if (looks) parts.push(looks)
+  if (!parts.length) parts.push('No guardé nada. Cuéntame qué llegó, qué se vendió o pregúntame un precio.')
+  const ev = evaluate(s, isAdmin)
+  s.awaiting = ev.awaiting
+  if (!ev.hasContent) return { text: parts.join('\n\n') }
+  const pending = replyFor(s, isAdmin)
+  parts.push(`Sigue pendiente de guardar:\n${pending.text}`)
+  return { text: parts.join('\n\n'), buttons: pending.buttons }
 }
 
 // ── Respuestas sin IA (botones y números sueltos) ───────────────────────────

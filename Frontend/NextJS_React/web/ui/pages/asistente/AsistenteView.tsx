@@ -220,6 +220,8 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   const [text, setText] = useState('')
   const [entries, setEntries] = useState<ChatEntry[]>([])
   const [turns, setTurns] = useState<Turn[]>([])
+  /** Última vez que se habló: la charla se olvida a los 15 minutos (lo pendiente no) */
+  const lastTalkAt = useRef(0)
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [cardId, setCardId] = useState<number | null>(null)
   const [qtyText, setQtyText] = useState<Record<string, string>>({})
@@ -630,8 +632,10 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
 
   async function interpret(input: { text: string } | { audio: Blob; filename: string }) {
     // La conversación hasta ahora: lo que dijo y cómo quedó la tarjeta
-    const base = replaceFrom ?? turns
+    const stale = !replaceFrom && Date.now() - lastTalkAt.current > 15 * 60_000
+    const base = replaceFrom ?? (stale ? [] : turns).slice(-6)
     const history: Turn[] = replaceFrom || !proposal ? base : [...base, { role: 'assistant', content: describeCard() }]
+    lastTalkAt.current = Date.now()
     const isText = 'text' in input
     setReplaceFrom(null)
     setSaveError(null)
@@ -664,16 +668,31 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       const heard = String(data.transcript ?? (isText ? input.text : '')).trim()
       if (!isText) push({ id: nextId(), kind: 'user', text: heard || '(audio)', audio: true, history })
       const p = data.proposal as Proposal
-      setTurns([...history, { role: 'user', content: heard }])
-      const content = hasContent(p)
+      // Sin lo pendiente (va aparte al final): solo la charla
+      const talk = history.filter((t) => !t.content.startsWith('Así está la propuesta'))
       const lookups = p.lookups ?? []
-      const say =
+      const remember = (said: string) =>
+        setTurns(([...talk, { role: 'user', content: heard }, ...(said ? [{ role: 'assistant' as const, content: said.slice(0, 500) }] : [])] as Turn[]).slice(-6))
+
+      // Pregunta o charla: se responde y lo que está en pantalla sigue igual
+      if (p.keepPending) {
+        const say = p.answer ?? (lookups.length ? '' : 'No guardé nada. Cuéntame qué llegó, qué se vendió o pregúntame un precio.')
+        remember([say, ...lookups.map((l) => `${l.query}: ${l.products.slice(0, 4).map((x) => x.name).join(', ')}`)].filter(Boolean).join('\n'))
+        push({ id: nextId(), kind: 'assistant', text: say, lookups, card: null })
+        setPhase('idle')
+        return
+      }
+
+      const content = hasContent(p)
+      const said =
         p.question ??
         (content
           ? 'Esto entendí. Revisa abajo y, si está bien, toca «Sí, guardar». También puedes seguir escribiéndome para corregir.'
           : lookups.length
             ? ''
             : 'No encontré nada para guardar en el mensaje. ¿Me lo dices de otra forma?')
+      const say = p.answer ? (said ? `${p.answer}\n\n${said}` : p.answer) : said
+      remember(say)
       closeCard('reemplazada')
       const id = nextId()
       push({ id, kind: 'assistant', text: say, lookups, card: content ? 'viva' : null })

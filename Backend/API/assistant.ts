@@ -1,5 +1,5 @@
 import { prisma } from '@web/lib/prisma'
-import { findRelated, findSiblings, findSimilar, wordHints } from './assistant-match'
+import { findRelated, findSiblings, findSimilar, relatedIndices, wordHints } from './assistant-match'
 
 /**
  * Asistente por voz o texto (etapa 3).
@@ -17,6 +17,8 @@ import { findRelated, findSiblings, findSimilar, wordHints } from './assistant-m
 
 const GROQ_BASE = 'https://api.groq.com/openai/v1'
 const DEFAULT_CHAT_MODEL = 'openai/gpt-oss-120b'
+/** Otro modelo de Groq con su propio límite por minuto: se usa si el principal está al límite */
+const FALLBACK_CHAT_MODEL = 'openai/gpt-oss-20b'
 const TRANSCRIBE_MODEL = 'whisper-large-v3-turbo'
 
 export type AssistantType = 'ENTRADA' | 'VENTA' | 'SALIDA'
@@ -65,7 +67,7 @@ function groqFailureFrom(status: number, detail: string): never {
   }
   if (status === 429) {
     throw new AssistantError(
-      'La IA gratis llegó a su límite por ahora. Espera un minuto y vuelve a intentar.',
+      'La IA gratis está muy ocupada en este minuto. Espera un minuto y vuelve a intentar.',
       429,
       'RATE_LIMIT'
     )
@@ -193,16 +195,21 @@ function fmtNum(n: number) {
 }
 
 /**
- * Catálogo compacto para la IA (hay más de 100 productos y el plan gratis de
- * Groq permite pocos tokens por minuto): números cortos en lugar de ids largos.
+ * Catálogo compacto para la IA: solo los productos que tienen que ver con la
+ * conversación (el plan gratis de Groq permite pocos tokens por minuto).
+ * Los números (#) son los del catálogo completo, para que sigan valiendo.
+ * Lleva el stock y los precios para poder responder preguntas en la charla.
  */
-function catalogForPrompt(catalog: CatalogProduct[]): string {
-  return catalog
-    .map((p, i) => {
+export function catalogForPrompt(catalog: CatalogProduct[], indices?: number[]): string {
+  const list = indices ?? catalog.map((_, i) => i)
+  if (!list.length) return '(ningún producto del catálogo se parece a lo que dijo)'
+  return list
+    .map((i) => {
+      const p = catalog[i]
       const pres = p.presentations
-        .map((pr, j) => `[${j + 1}${pr.isDefault ? '*' : ''}]${pr.name}=${fmtNum(pr.factor)}`)
+        .map((pr, j) => `[${j + 1}${pr.isDefault ? '*' : ''}]${pr.name}=${fmtNum(pr.factor)} S/${fmtNum(pr.price)}`)
         .join(' ')
-      return `#${i + 1} ${p.name} (${p.unit}) ${pres}`
+      return `#${i + 1} ${p.name} (${p.unit}) stock=${fmtNum(p.stock)} ${pres}`
     })
     .join('\n')
 }
@@ -276,147 +283,6 @@ export async function transcribeAudio(audio: Blob, filename: string, catalog: Ca
 
 const UNITS = ['UNIDAD', 'METRO', 'LITRO', 'KILO', 'CAJA', 'PAQUETE', 'ROLLO'] as const
 export type AssistantUnit = (typeof UNITS)[number]
-const unitOrNull = { anyOf: [{ type: 'string', enum: UNITS }, { type: 'null' }] }
-
-const AI_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    movimientos: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          tipo: { type: 'string', enum: ['ENTRADA', 'VENTA', 'SALIDA'] },
-          items: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                dicho: { type: 'string' },
-                producto: { type: ['integer', 'null'] },
-                presentacion: { type: ['integer', 'null'] },
-                cantidad: { type: 'number' },
-                candidatos: { type: 'array', items: { type: 'integer' } },
-                costoUnitario: { type: ['number', 'null'] },
-                precioUnitario: { type: ['number', 'null'] },
-                precioTotal: { type: ['number', 'null'] },
-                nuevoNombre: { type: ['string', 'null'] },
-                nuevaUnidad: unitOrNull,
-                empaque: { type: ['string', 'null'] },
-              },
-              required: [
-                'dicho',
-                'producto',
-                'presentacion',
-                'cantidad',
-                'candidatos',
-                'costoUnitario',
-                'precioUnitario',
-                'precioTotal',
-                'nuevoNombre',
-                'nuevaUnidad',
-                'empaque',
-              ],
-            },
-          },
-          metodoPago: {
-            anyOf: [{ type: 'string', enum: ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'YAPE'] }, { type: 'null' }],
-          },
-          cliente: { type: ['string', 'null'] },
-          proveedor: { type: ['string', 'null'] },
-          motivo: { type: ['string', 'null'] },
-        },
-        required: ['tipo', 'items', 'metodoPago', 'cliente', 'proveedor', 'motivo'],
-      },
-    },
-    cambiosPrecio: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          dicho: { type: 'string' },
-          producto: { type: ['integer', 'null'] },
-          presentacion: { type: ['integer', 'null'] },
-          modo: { type: 'string', enum: ['FIJO', 'MONTO', 'PORCENTAJE'] },
-          valor: { type: 'number' },
-        },
-        required: ['dicho', 'producto', 'presentacion', 'modo', 'valor'],
-      },
-    },
-    presentacionesNuevas: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          dicho: { type: 'string' },
-          producto: { type: ['integer', 'null'] },
-          nombre: { type: 'string' },
-          unidad: { type: 'string', enum: UNITS },
-          cuantasBase: { type: 'number' },
-          precio: { type: ['number', 'null'] },
-        },
-        required: ['dicho', 'producto', 'nombre', 'unidad', 'cuantasBase', 'precio'],
-      },
-    },
-    conteos: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          dicho: { type: 'string' },
-          producto: { type: ['integer', 'null'] },
-          presentacion: { type: ['integer', 'null'] },
-          cantidad: { type: 'number' },
-        },
-        required: ['dicho', 'producto', 'presentacion', 'cantidad'],
-      },
-    },
-    productosNuevos: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          dicho: { type: 'string' },
-          nombre: { type: 'string' },
-          unidad: { type: 'string', enum: UNITS },
-          precio: { type: ['number', 'null'] },
-        },
-        required: ['dicho', 'nombre', 'unidad', 'precio'],
-      },
-    },
-    desactivar: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: { dicho: { type: 'string' }, producto: { type: ['integer', 'null'] } },
-        required: ['dicho', 'producto'],
-      },
-    },
-    consultas: { type: 'array', items: { type: 'string' } },
-    observaciones: { type: 'array', items: { type: 'string' } },
-    pregunta: { type: ['string', 'null'] },
-  },
-  required: [
-    'movimientos',
-    'cambiosPrecio',
-    'presentacionesNuevas',
-    'conteos',
-    'productosNuevos',
-    'desactivar',
-    'consultas',
-    'observaciones',
-    'pregunta',
-  ],
-} as const
-
 interface AiItem {
   dicho: string
   producto: number | null
@@ -487,7 +353,17 @@ export interface AiResult {
   consultas: string[]
   observaciones: string[]
   pregunta: string | null
+  /** ACCION = algo que guardar; PREGUNTA o CHARLA = solo se responde */
+  intencion: AiIntent
+  /** Respuesta corta de la charla (preguntas, aclaraciones, saludos) */
+  respuesta: string | null
+  /** true = el código decidió que no se guarda nada de este mensaje (pregunta o charla) */
+  soloConversa?: boolean
+  /** true = se quitó un conteo porque la persona no dijo que contó */
+  conteoQuitado?: boolean
 }
+
+export type AiIntent = 'ACCION' | 'PREGUNTA' | 'CHARLA'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
@@ -618,48 +494,63 @@ export function parseAiResult(raw: unknown): AiResult | null {
     consultas,
     observaciones,
     pregunta: strOr(raw.pregunta),
+    intencion: (['ACCION', 'PREGUNTA', 'CHARLA'] as const).find((x) => x === raw.intencion) ?? 'ACCION',
+    respuesta: strOr(raw.respuesta)?.trim().slice(0, 700) || null,
   }
 }
 
-const SYSTEM_PROMPT = `Eres el asistente de inventario de la Ferretería Chavalos, en Limbani, Puno, Perú. Conversas por chat con quien atiende la tienda (la dueña, su esposo o un hijo).
-Te dictan o escriben lo que pasó en la tienda. Un solo mensaje puede traer VARIOS movimientos mezclados, de estos tipos:
-- ENTRADA: mercadería que llegó a la tienda (compras, "me llegó", "trajeron", "ingresó", "estoy descargando").
-- VENTA: algo que vendió ("vendí", "se llevaron", "me compraron").
-- SALIDA: algo que salió SIN venderse (se rompió, se perdió, se venció, se usó en casa, se regaló).
-Además, en el mismo mensaje (o solo eso) puede pedir cambiar precios, agregar una forma de venta (presentación), decir cuánto hay contado, crear o quitar un producto, o PREGUNTAR precios.
+const SYSTEM_PROMPT = `Eres el asistente de inventario de la Ferretería Chavalos (Limbani, Puno, Perú). Conversas por chat con quien atiende la tienda. Te escriben o dictan por voz: puede haber errores de dictado, plurales, diminutivos y forma de hablar peruana ("una docena" = 12, "media docena" = 6, "un ciento" = 100, "medio kilo" = 0.5). En el catálogo, 2" = 2 pulgadas.
 
-Separa el mensaje en "movimientos" con detalle: cada movimiento es UNA entrada, UNA venta o UNA salida, con sus propios items.
-- Todo lo que llegó junto del mismo proveedor (o sin proveedor) va en una sola ENTRADA; si nombra proveedores distintos, una ENTRADA por proveedor.
-- Lo vendido a una misma persona o en la misma compra va en una sola VENTA; si son ventas a clientes distintos o pagadas de forma distinta ("a Juan en efectivo y a María por Yape"), una VENTA por cada una. Si no distingue, todo lo vendido va en una sola VENTA.
-- Las salidas con el mismo motivo van juntas; con motivos distintos, una SALIDA por motivo.
-- Si el mismo producto llegó y también se vendió, va como item en la ENTRADA y como item en la VENTA.
-- Pon los movimientos en el orden en que los dijo. Si no hay ningún movimiento de mercadería, "movimientos" queda vacío.
-Ejemplo: "estoy descargando 2 paquetes de cinta aislante y me compraron un codo" = una ENTRADA (cinta, 2 paquetes) y una VENTA (codo, 1).
+PRIMERO decide "intencion" del mensaje NUEVO:
+- ACCION: cuenta algo que pasó o pide un cambio (llegó mercadería, vendió, salió algo, contó lo que hay, cambiar un precio, agregar o quitar un producto), o responde o corrige lo que está pendiente.
+- PREGUNTA: pregunta o aclara algo (precios, cuánto hay, qué quisiste decir, "¿son unidades o paquetes?", "me refiero a…"). Una pregunta o aclaración NUNCA es un movimiento ni un conteo.
+- CHARLA: saluda, agradece o comenta sin pedir nada.
+Puede cambiar de tema cuando quiera: responde a lo que dice AHORA y no mezcles productos de antes que no nombró.
 
-Lee TODO el mensaje y entiéndelo con sentido común: puede venir de un dictado por voz con errores, palabras mal escritas, plurales, diminutivos y forma de hablar peruana ("una docena" = 12, "media docena" = 6, "un ciento" = 100, "medio kilo" = 0.5, "un sol" = 1). En la tienda las medidas son aproximadas y a criterio. En el catálogo, 2" = 2 pulgadas y 1.80m = 1,80 metros.
+"respuesta": en PREGUNTA o CHARLA, contesta corto y cálido (1 a 3 frases) usando SOLO datos del catálogo de abajo: stock = cuántas unidades base hay; cada presentación dice cuántas unidades base trae y su precio. Ejemplo: stock=80 y paquete=10 → "Hay 80 unidades, o sea 8 paquetes de 10." Si el dato no está, dilo sin inventar. En ACCION, null.
 
-CONVERSACIÓN: si antes hubo mensajes, el último mensaje tuyo resume lo que está pendiente de guardar (con lo que la persona ya eligió) y lo que preguntaste. El mensaje nuevo puede ser la respuesta a tu pregunta, una corrección o algo más. Devuelve SIEMPRE el resultado COMPLETO y actualizado de toda la conversación (todo lo que se guardará), no solo lo nuevo. Respeta lo que ya eligió o corrigió, salvo que ahora diga otra cosa. Si solo pregunta precios, deja los movimientos que estaban pendientes como estaban.
+MOVIMIENTOS (solo en ACCION). Tipos: ENTRADA (llegó, trajeron, ingresó, descargando), VENTA (vendí, se llevaron, me compraron), SALIDA (se rompió, se perdió, se venció, se usó en casa, se regaló). Un mensaje puede traer varios, en el orden en que los dijo: una ENTRADA por proveedor, una VENTA por cliente o forma de pago, una SALIDA por motivo. Ej.: "estoy descargando 2 paquetes de cinta y me compraron un codo" = una ENTRADA y una VENTA.
 
 Reglas:
-1. Usa productos del catálogo. Por cada producto de cada movimiento devuelve un item con "producto" = su número (#) y "dicho" = las palabras que dijo para ese producto (con su medida y color si los dijo).
-2. Cada producto lleva su unidad base entre paréntesis y sus presentaciones como [n]nombre=cuántas unidades base trae. "presentacion" es el número n de la que mencionó (paquete, caja, rollo, unidad, kilo, par...). Si no lo dice, usa la marcada con *. Las presentaciones comparten el mismo stock.
-3. "cantidad" es cuántas de ESA presentación (si dijo "2 paquetes", cantidad 2 con la presentación paquete). Si no dijo cantidad, pon 1.
-4. NO ADIVINES el producto. Si lo que dijo encaja con dos o más productos del catálogo (por ejemplo dice "calamina JR" y hay de 1.80 m y de 3.60 m, o roja y galvanizada; o "un codo" y hay de distintas medidas), pon "producto" null, en "candidatos" los números de los posibles (máximo 6) y pregunta cuál en "pregunta" nombrando la diferencia ("¿La calamina JR es de 1.80 m o de 3.60 m?"). Solo elige uno si la medida, el color, el material o el precio que dijo encajan con uno solo.
-5. ANTES de proponer un producto nuevo, busca en el catálogo el mismo producto dicho de otra forma (plural, "2 pulgadas" = 2", con o sin "de", otra palabra para lo mismo, en caja o en paquete, o una marca mal escrita o mal dictada: "trooper" puede ser "truper", "serveza" es "cerveza"; mira también las PISTAS DEL BUSCADOR si vienen). Si hay uno igual o parecido, NO es nuevo: elígelo, o pon los parecidos en "candidatos". Solo si de verdad no hay nada parecido, en una VENTA o ENTRADA pon "producto" null, "candidatos" vacío, "nuevoNombre" = nombre corto y claro con su medida (ej. "Clavo de cemento 2 pulgadas") y "nuevaUnidad" = la unidad base más pequeña con que se vende (UNIDAD, METRO, LITRO, KILO...). Si no, "nuevoNombre" y "nuevaUnidad" en null.
-6. "empaque": si dijo un empaque que ese producto NO tiene en su lista de presentaciones (por ejemplo "una caja de clavos de 2 pulgadas" y el clavo solo se vende por kilo), elige el producto, deja "presentacion" en la marcada con *, pon "cantidad" = cuántos empaques dijo, y en "empaque" la palabra del empaque ("caja", "bolsa", "rollo"...). Pregunta en "pregunta" cuánto trae o pesa cada empaque ("¿Cuántos kilos trae la caja de clavos de 2"?"). Si lo que dijo existe como presentación, "empaque" null.
-7. "costoUnitario" es solo para ENTRADA: cuánto le costó CADA unidad de lo que dijo (si dijo "una caja a 150", 150 por caja). Si dice el costo total de varias, divídelo entre la cantidad. Si no lo dice, null.
-8. Precio de venta en una VENTA: si dice a cuánto vendió, "precioUnitario" es el precio de CADA unidad de la presentación, o "precioTotal" si dijo el precio de todo junto ("4 clavos a 2 soles" = precioTotal 2; "3 cintas a 12 cada una" = precioUnitario 12). Pon solo uno de los dos; si no dice precio, ambos null. Para ENTRADA o SALIDA ambos null.
-9. "cambiosPrecio": solo cuando pide cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (nuevo precio exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la presentación cuyo precio cambia, o null para la marcada con *. El precio de compra NO es un cambio de precio: va en costoUnitario. Si habla del mismo producto que llegó ("auméntale 3 soles a lo que estaba"), usa el mismo producto. Si no queda claro si habla del precio de compra o de venta, no lo pongas y pregunta. Si no sabes de qué producto habla, pon "producto" null (con lo que dijo en "dicho") y se le preguntará cuál.
-10. "presentacionesNuevas": solo si pide vender un producto existente en otra forma que no está en su lista ("también véndelo por caja de 25 kilos a 180"). "cuantasBase" = cuántas unidades base trae; "precio" = precio de esa presentación o null; "dicho" = lo que dijo del producto; si no sabes cuál es, "producto" null.
-11. "conteos": cuando dice cuánto HAY en total en la tienda ("conté 30 cintas", "quedan 2 rollos"). "cantidad" en la presentación indicada (null = la marcada con *). Contar no es una entrada ni una venta. "dicho" = lo que dijo del producto; si no sabes cuál es, "producto" null.
-12. "productosNuevos": solo si pide registrar un producto sin que haya llegado ni se haya vendido ("agrega el producto foco LED de 9 watts a 8 soles"). Revisa la regla 5 antes. "precio" = precio de venta o null.
-13. "desactivar": solo si pide quitar, borrar o eliminar un producto del catálogo ("ya no vendemos arena fina, quítala"). "producto" = su número; si no queda claro cuál, "producto" null con lo que dijo en "dicho".
-14. "consultas": si PREGUNTA precios o qué hay ("¿a cuánto está el clavo?", "¿qué calaminas hay?", "precio del cemento"), pon en "consultas" las palabras de lo que busca ("clavo", "calamina roja", "cemento"). Una consulta no guarda nada y no es una venta.
-15. "observaciones": anota en frases cortas lo que no quede claro para revisarlo después: unidades o precios raros ("vendió 4 clavos de cemento a 2 soles, revisar si se venden por unidad"), un producto nuevo con medida dudosa, o una cantidad aproximada. Si todo está claro, lista vacía.
-16. En cada movimiento, "metodoPago" solo para VENTA: EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE). Si no lo dice, null.
-17. En cada movimiento, "cliente" (VENTA) y "proveedor" (ENTRADA) solo si los nombra; si no, null. "motivo" (SALIDA) en pocas palabras; si no lo dice, null. En los otros tipos, null.
-18. Si no entiendes nada, en "pregunta" una frase corta y amable.
-19. "pregunta" va en español sencillo y cálido. Si te falta algo importante (cuál producto, cuánto trae un empaque, el precio de venta de un producto nuevo), pregúntalo; si son dos dudas, ambas en dos frases cortas. Si todo está claro, null.`
+1. Usa el número # del producto. Cada producto lleva su unidad base entre paréntesis y sus presentaciones [n]nombre=unidades base. "presentacion" = n de la que dijo (si no lo dice, la marcada con *). "cantidad" = cuántas de esa presentación (si no dice, 1). Las presentaciones comparten el stock.
+2. NO ADIVINES el producto: si encaja con dos o más, "producto" null, "candidatos" con sus números (máximo 6) y en "pregunta" la diferencia ("¿La calamina JR es de 1.80 m o de 3.60 m?").
+3. Antes de decir que un producto es nuevo, busca el mismo dicho de otra forma (plural, 2 pulgadas = 2", marca mal dictada como "trooper" = "truper"; mira las PISTAS DEL BUSCADOR). Solo si no hay nada parecido, en VENTA o ENTRADA: "producto" null, "candidatos" vacío, "nuevoNombre" corto con su medida y "nuevaUnidad" = la unidad base más pequeña. Si no, ambos null.
+4. "empaque": si dijo un empaque que el producto no tiene ("una caja de clavos" y el clavo se vende por kilo), elige el producto, presentación *, "cantidad" = cuántos empaques, "empaque" = la palabra, y pregunta cuánto trae cada uno. Si existe como presentación, null.
+5. ENTRADA: "costoUnitario" = lo que costó cada unidad de lo que dijo (si dio el total de varias, divídelo); si no lo dice, null. VENTA: "precioUnitario" (cada una) o "precioTotal" (todo junto) solo si dijo a cuánto vendió; si no, ambos null.
+6. "conteos": SOLO si afirma cuánto HAY en total porque lo contó ("conté 30 cintas", "quedan 2 rollos"). Contar no es entrada ni venta. Preguntar o aclarar cantidades NO es un conteo.
+7. "consultas": si pregunta precios o qué hay ("¿a cuánto está el clavo?"), las palabras de lo que busca ("clavo").
+8. "observaciones" (solo en ACCION): frases cortas sobre unidades, precios o cantidades dudosas. Si todo está claro, vacío.
+9. VENTA: "metodoPago" EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE) y "cliente" si los dice. ENTRADA: "proveedor" si lo nombra. SALIDA: "motivo" corto. Si no, null.
+10. "pregunta": si falta algo importante para guardar (cuál producto, cuánto trae un empaque, el precio de venta de un producto nuevo), pregúntalo en español sencillo. Si todo está claro, null.
+
+LO PENDIENTE: si tu último mensaje empieza con "Así está la propuesta", hay algo sin guardar. Si el mensaje nuevo responde o corrige eso, o agrega algo más, devuelve TODO lo pendiente actualizado y respeta lo que ya eligió. Si solo pregunta o charla, deja todas las listas vacías: lo pendiente se conserva solo.`
+
+const EXTRA_PROMPT = `CAMBIOS AL CATÁLOGO (solo si lo pide; si no sabes de qué producto habla, "producto" null y lo que dijo en "dicho"):
+- "cambiosPrecio": cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (precio nuevo exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la que cambia de precio, o null para la marcada con *. El precio de compra NO va aquí (va en costoUnitario). Si no queda claro si es precio de compra o de venta, no lo pongas y pregunta.
+- "presentacionesNuevas": venderlo en otra forma que no tiene ("también véndelo por caja de 25 kilos a 180"): "cuantasBase" = cuántas unidades base trae, "precio" o null.
+- "productosNuevos": registrar un producto sin que haya llegado ni se haya vendido ("agrega foco LED de 9 watts a 8 soles"). Revisa la regla 3 antes. "precio" de venta o null.
+- "desactivar": quitar un producto del catálogo ("ya no vendemos arena fina, quítala").`
+
+const UNIT_LIST = UNITS.join(', ')
+
+const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas vacías si no aplica):
+{"intencion":"ACCION|PREGUNTA|CHARLA","respuesta":texto|null,
+"movimientos":[{"tipo":"ENTRADA|VENTA|SALIDA","items":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número,"candidatos":[#],"costoUnitario":número|null,"precioUnitario":número|null,"precioTotal":número|null,"nuevoNombre":texto|null,"nuevaUnidad":unidad|null,"empaque":texto|null}],"metodoPago":"EFECTIVO|TARJETA|TRANSFERENCIA|YAPE"|null,"cliente":texto|null,"proveedor":texto|null,"motivo":texto|null}],
+"conteos":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número}],
+"cambiosPrecio":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"modo":"FIJO|MONTO|PORCENTAJE","valor":número}],
+"presentacionesNuevas":[{"dicho":texto,"producto":#|null,"nombre":texto,"unidad":unidad,"cuantasBase":número,"precio":número|null}],
+"productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null}],
+"desactivar":[{"dicho":texto,"producto":#|null}],
+"consultas":[texto],"observaciones":[texto],"pregunta":texto|null}
+"producto" y "candidatos" van como números enteros (sin #). Unidades: ${UNIT_LIST}.`
+
+/** Palabras que piden cambios al catálogo: solo entonces se manda esa parte de las reglas */
+const CATALOG_CHANGE_WORDS =
+  /precio|cuesta|cuestan|sub[ea]|baj[ae]|aument|rebaj|descuent|%|por ?ciento|presentaci|vend[ae]l[oa]s? (por|en)|agreg|registr|nuevo producto|producto nuevo|quit|borr|elimin|ya no (vend|hay|trae)|desactiv/i
+
+/** Cuando un conteo se quitó porque la persona no dijo que contó */
+const COUNT_DROPPED_TEXT =
+  'No cambié el stock. Si quieres corregirlo, dime cuánto contaste, por ejemplo “conté 80 cintas 2x1”.'
 
 export interface ChatTurn {
   role: 'user' | 'assistant'
@@ -695,58 +586,236 @@ function parseContent(content: unknown): AiResult | null {
   }
 }
 
+// ── Qué se le manda a la IA ─────────────────────────────────────────────────
+
+/** Cuántos productos parecidos se le mandan a la IA (en vez del catálogo entero) */
+const MAX_PROMPT_PRODUCTS = 30
+/** Cuántos mensajes de la charla anterior se le mandan */
+const MAX_TALK_TURNS = 6
+
+const PENDING_RE = /^Así está la propuesta/
+
+const plain = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+
+export interface PromptContext {
+  /** índices (desde 0) de los productos que se mandan */
+  indices: number[]
+  /** conversación que se manda (sin la charla anterior si cambió de tema) */
+  history: ChatTurn[]
+  /** true = habla de otros productos que antes: se suelta la charla anterior */
+  newTopic: boolean
+  /** true = se mandan también las reglas de cambios al catálogo */
+  catalogRules: boolean
+}
+
+function trimTurn(t: ChatTurn): ChatTurn {
+  const max = PENDING_RE.test(t.content) ? 2500 : t.role === 'user' ? 600 : 900
+  return { role: t.role, content: t.content.slice(0, max) }
+}
+
+/**
+ * Arma lo que ve la IA: los productos parecidos a lo que dice ahora (buscados
+ * en el catálogo de la base), los de lo pendiente, y los de la charla
+ * anterior solo si sigue en el mismo tema. Si de golpe habla de otros
+ * productos ("¿y cuántas palas tenemos?"), se suelta la charla anterior para
+ * no mezclar; lo pendiente de guardar se conserva.
+ */
+export function promptContext(text: string, catalog: CatalogProduct[], history: ChatTurn[] = []): PromptContext {
+  const recent = history.slice(-(MAX_TALK_TURNS + 1))
+  const pending = recent.filter((t) => t.role === 'assistant' && PENDING_RE.test(t.content)).slice(-1)
+  const talk = recent.filter((t) => !(t.role === 'assistant' && PENDING_RE.test(t.content))).slice(-MAX_TALK_TURNS)
+
+  const now = relatedIndices(text, catalog, MAX_PROMPT_PRODUCTS)
+  const before = talk.length ? relatedIndices(talk.map((t) => t.content).join('\n'), catalog, MAX_PROMPT_PRODUCTS) : []
+  const newTopic = now.length > 0 && before.length > 0 && !now.some((i) => before.includes(i))
+  const pendingIdx = pending.length ? relatedIndices(pending[0].content, catalog, 20) : []
+  const hintIdx = wordHints(text, catalog).flatMap((h) => h.products.map((n) => n - 1))
+
+  const indices: number[] = []
+  const add = (list: number[], limit: number) => {
+    for (const i of list) {
+      if (indices.length >= limit) break
+      if (!indices.includes(i)) indices.push(i)
+    }
+  }
+  add(now, MAX_PROMPT_PRODUCTS)
+  add(hintIdx, MAX_PROMPT_PRODUCTS + 5)
+  add(pendingIdx, MAX_PROMPT_PRODUCTS + 20)
+  if (!newTopic) add(before, MAX_PROMPT_PRODUCTS + 30)
+  indices.sort((a, b) => a - b)
+
+  const kept = newTopic ? [] : talk
+  return {
+    indices,
+    history: [...kept, ...pending].map(trimTurn),
+    newTopic,
+    catalogRules: pending.length > 0 || CATALOG_CHANGE_WORDS.test(text),
+  }
+}
+
+// ── Una pregunta nunca guarda nada ──────────────────────────────────────────
+
+/** Verbos de algo que se guarda (venta, entrada, salida, precio, catálogo) */
+const WRITE_WORDS =
+  /(vend|llego|llegaron|traj|ingres|compre|compraron|compro|descarg|rompi|perdi|vencio|regal|subele|sube |bajale|aument|rebaj|cambia|agreg|registr|quita|borra|elimin|desactiv|anota|guarda|pago con|pagaron)/
+/** Verbos de quien acaba de contar */
+const COUNT_STATEMENT = /(conte|contamos|contado|conteo)/
+/** Palabras de quien contó lo que hay */
+const COUNT_WORDS = /(conte|contamos|contado|conteo|quedan|queda |quedo|tengo|tenemos|hay )/
+/** Mensajes que son pregunta o aclaración */
+const QUESTION_START =
+  /^\s*(que|cuant|cual|como|a como|a cuanto|donde|hay|tienes|tenemos|tiene|es |son |me refiero|o sea|osea|y |entonces|o |pero )/
+
+export function looksLikeQuestion(text: string): boolean {
+  const t = plain(text)
+  return t.includes('?') || QUESTION_START.test(t)
+}
+
+function hasWrites(ai: AiResult) {
+  return (
+    ai.movimientos.length +
+      ai.cambiosPrecio.length +
+      ai.presentacionesNuevas.length +
+      ai.conteos.length +
+      ai.productosNuevos.length +
+      ai.desactivar.length >
+    0
+  )
+}
+
+/**
+ * Lo que la IA no puede hacer aunque se equivoque:
+ * - Si el mensaje es una pregunta, una aclaración o charla, no se guarda
+ *   nada (y lo pendiente queda como estaba).
+ * - Un conteo cambia el stock: solo vale si la persona dijo que contó.
+ */
+export function guardWrites(ai: AiResult, text: string, hasPending: boolean): AiResult {
+  const t = ` ${plain(text)} `
+  // Con algo pendiente, "es la roja" responde a mi pregunta: solo cuenta como pregunta si lleva "?"
+  const question = hasPending ? t.includes('?') : looksLikeQuestion(text)
+  const asks = question && !WRITE_WORDS.test(t) && !COUNT_STATEMENT.test(t)
+  if (ai.intencion !== 'ACCION' || asks) {
+    return {
+      ...ai,
+      intencion: ai.intencion === 'ACCION' ? 'PREGUNTA' : ai.intencion,
+      movimientos: [],
+      cambiosPrecio: [],
+      presentacionesNuevas: [],
+      conteos: [],
+      productosNuevos: [],
+      desactivar: [],
+      observaciones: [],
+      pregunta: null,
+      soloConversa: true,
+      conteoQuitado: ai.conteos.length > 0,
+    }
+  }
+  if (!hasPending && ai.conteos.length && !COUNT_WORDS.test(t)) {
+    const rest = { ...ai, conteos: [], conteoQuitado: true }
+    // Si solo era un conteo, queda como respuesta y no se guarda nada
+    return hasWrites(rest) ? rest : { ...rest, soloConversa: true, observaciones: [], pregunta: null }
+  }
+  return ai
+}
+
+// ── Llamada a Groq con reintento ────────────────────────────────────────────
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** "Please try again in 5.46s" / "in 1m2.5s" / "in 450ms" → segundos */
+export function retryAfterSeconds(raw: string): number | null {
+  const m = raw.match(/try again in (?:(\d+)m)?([\d.]+)(ms|s)/i)
+  if (!m) return null
+  const base = parseFloat(m[2])
+  const secs = m[3].toLowerCase() === 'ms' ? base / 1000 : base
+  return (m[1] ? parseInt(m[1], 10) * 60 : 0) + secs
+}
+
 export async function interpretText(text: string, catalog: CatalogProduct[], history: ChatTurn[] = []): Promise<AiResult> {
   const key = groqKey()
   const model = process.env.GROQ_MODEL?.trim() || DEFAULT_CHAT_MODEL
+  const ctx = promptContext(text, catalog, history)
   const hints = hintsForPrompt(text, catalog)
+  const system = [
+    SYSTEM_PROMPT,
+    ctx.catalogRules ? EXTRA_PROMPT : '',
+    FORMAT_PROMPT,
+    `CATÁLOGO (solo los productos que tienen que ver con la conversación):\n${catalogForPrompt(catalog, ctx.indices)}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 
-  const bodyFor = (strict: boolean) => ({
-    model,
+  const bodyFor = (m: string) => ({
+    model: m,
     messages: [
-      { role: 'system', content: `${SYSTEM_PROMPT}\n\nCATÁLOGO:\n${catalogForPrompt(catalog)}` },
-      ...history.map((t) => ({ role: t.role, content: t.content })),
+      { role: 'system', content: system },
+      ...ctx.history.map((t) => ({ role: t.role, content: t.content })),
       ...(hints ? [{ role: 'system', content: hints }] : []),
       { role: 'user', content: text },
     ],
-    response_format: {
-      type: 'json_schema',
-      json_schema: { name: 'movimiento_inventario', strict, schema: AI_SCHEMA },
-    },
+    response_format: { type: 'json_object' },
     reasoning_effort: 'low',
-    max_completion_tokens: 4000,
+    max_completion_tokens: 2500,
   })
 
-  const call = async (strict: boolean) => {
+  const call = async (m: string, timeoutMs = 30_000) => {
     const res = await fetch(`${GROQ_BASE}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(bodyFor(strict)),
-      signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify(bodyFor(m)),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     const raw = await res.text().catch(() => '')
-    return { status: res.status, ok: res.ok, raw }
+    return { status: res.status, ok: res.ok, raw, model: m }
   }
 
-  // 1) Formato estricto. Si Groq lo rechaza por un dato fuera de formato (por
-  //    ejemplo un producto sin identificar), se usa lo que la IA sí generó.
-  let r = await call(true)
+  let r = await call(model)
+  // Límite por minuto: esperar lo que pide Groq (si es poco) y probar una vez más
+  if (r.status === 429) {
+    const wait = retryAfterSeconds(r.raw)
+    if (wait !== null && wait <= 12) {
+      console.warn(`[asistente] Groq al límite; reintento en ${wait.toFixed(1)} s`)
+      await sleep(Math.ceil((wait + 0.5) * 1000))
+      r = await call(model, 20_000)
+    }
+  }
+  // Sigue al límite: el modelo de respaldo tiene su propio límite
+  if (r.status === 429 && model !== FALLBACK_CHAT_MODEL) {
+    console.warn('[asistente] Groq sigue al límite; uso el modelo de respaldo', FALLBACK_CHAT_MODEL)
+    r = await call(FALLBACK_CHAT_MODEL, 20_000)
+  }
+  // Formato rechazado: se usa lo que la IA sí generó, o se reintenta una vez
   if (!r.ok && isFormatRejection(r.status, r.raw)) {
     console.warn('[asistente] Groq rechazó el formato; se recupera lo generado o se reintenta')
     try {
       const err = JSON.parse(r.raw) as { error?: { failed_generation?: unknown } }
       const recovered = parseContent(err.error?.failed_generation)
-      if (recovered) return recovered
+      if (recovered) return guardWrites(recovered, text, ctx.history.some((t) => PENDING_RE.test(t.content)))
     } catch {
       // seguir con el reintento
     }
-    // 2) Reintento una vez sin exigir el formato exacto: lo revisamos a mano
-    r = await call(false)
+    r = await call(r.model, 20_000)
   }
   if (!r.ok) groqFailureFrom(r.status, r.raw)
 
   let content: unknown = null
   try {
-    content = (JSON.parse(r.raw) as { choices?: Array<{ message?: { content?: unknown } }> }).choices?.[0]?.message?.content
+    const data = JSON.parse(r.raw) as {
+      choices?: Array<{ message?: { content?: unknown } }>
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
+    }
+    content = data.choices?.[0]?.message?.content
+    console.info('[asistente] tokens', {
+      modelo: r.model,
+      entrada: data.usage?.prompt_tokens ?? null,
+      salida: data.usage?.completion_tokens ?? null,
+      productos: ctx.indices.length,
+      temaNuevo: ctx.newTopic,
+    })
   } catch {
     content = null
   }
@@ -755,7 +824,7 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
     console.error('[asistente] Respuesta de IA con formato inesperado')
     throw new AssistantError('No pude entender bien. Intenta decirlo de otra forma.', 502, 'BAD_AI_OUTPUT')
   }
-  return result
+  return guardWrites(result, text, ctx.history.some((t) => PENDING_RE.test(t.content)))
 }
 
 // ── Propuesta para confirmar ───────────────────────────────────────────────
@@ -864,6 +933,10 @@ export interface Proposal {
   lookups: ProposalLookup[]
   notes: ProposalNote[]
   question: string | null
+  /** Respuesta de la charla (preguntas, aclaraciones, saludos) */
+  answer?: string | null
+  /** true = este mensaje no cambia lo pendiente (solo se responde) */
+  keepPending?: boolean
 }
 
 function defaultPresentation(product: CatalogProduct): CatalogPresentation {
@@ -1235,6 +1308,8 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     deactivations,
     lookups,
     notes,
-    question,
+    question: ai.soloConversa ? null : question,
+    answer: ai.respuesta ?? (ai.conteoQuitado ? COUNT_DROPPED_TEXT : null),
+    keepPending: Boolean(ai.soloConversa),
   }
 }
