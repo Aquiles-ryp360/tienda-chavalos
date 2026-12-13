@@ -31,6 +31,11 @@ export interface ChatButton {
 export interface ChatReply {
   text: string
   buttons?: ChatButton[][]
+  /**
+   * Solo en respuestas a consultas: el mismo mensaje en Markdown con tablas,
+   * para los canales que dibujan tablas (Telegram). Si no se puede, se usa "text".
+   */
+  rich?: string
 }
 
 export type Awaiting =
@@ -398,6 +403,125 @@ function stockText(prod: CatalogProduct) {
   return `hay ${fmtQty(prod.stock)} ${unit}${inBig}`
 }
 
+const UNIT_SHORT: Record<string, string> = {
+  UNIDAD: 'und',
+  KILO: 'kg',
+  METRO: 'm',
+  LITRO: 'lt',
+  CAJA: 'caja',
+  BOLSA: 'bolsa',
+  PAQUETE: 'paq',
+  ROLLO: 'rollo',
+  DOCENA: 'doc',
+  PAR: 'par',
+  JUEGO: 'juego',
+  GALON: 'galón',
+}
+const unitShort = (u: string) => UNIT_SHORT[u] ?? u.toLowerCase()
+
+/** Texto suelto dentro de Markdown: que un * o _ del nombre no cambie el formato */
+export function mdEscape(t: string) {
+  return t.replace(/([\\*_`[\]|<>])/g, '\\$1')
+}
+
+/** Filas de la tabla de precios: producto, precio por su unidad y cuánto hay */
+function priceRows(prod: CatalogProduct): string[][] {
+  const rows = [[prod.name, `${prod.basePrice.toFixed(2)} / ${unitShort(prod.unit)}`, `${fmtQty(round3(prod.stock))} ${unitShort(prod.unit)}`]]
+  for (const pr of prod.presentations.filter((x) => x.factor !== 1).slice(0, 2)) {
+    const n = Math.floor((prod.stock / pr.factor) * 10) / 10
+    rows.push([`↳ ${pr.name.toLowerCase()} de ${fmtQty(pr.factor)}`, `${pr.price.toFixed(2)} / ${unitShort(pr.unit)}`, `${fmtQty(n)} ${unitShort(pr.unit)}`])
+  }
+  return rows
+}
+
+/** Consultas de precio como tablas Markdown (Telegram las dibuja como tabla) */
+export function lookupRich(p: Proposal): string {
+  const L: string[] = []
+  for (const l of p.lookups) {
+    if (!l.products.length) {
+      L.push(`🔎 No encontré **${mdEscape(l.query)}** en el catálogo.`)
+      continue
+    }
+    L.push(`🔎 **${mdEscape(l.query.charAt(0).toUpperCase() + l.query.slice(1))}**`, '')
+    L.push('| Producto | Precio S/ | Hay |', '|:--|--:|--:|')
+    for (const prod of l.products.slice(0, 8))
+      for (const r of priceRows(prod)) L.push(`| ${r.map(mdEscape).join(' | ')} |`)
+    const rel = (l.related ?? []).slice(0, 4)
+    if (rel.length) {
+      L.push('', '**También tenemos:**')
+      for (const r of rel) L.push(`• ${mdEscape(r.name)}: ${money(r.basePrice)} / ${unitShort(r.unit)} (hay ${fmtQty(round3(r.stock))})`)
+    }
+    L.push('')
+  }
+  return L.join('\n').trim()
+}
+
+/**
+ * Para cuando no se puede mandar la tabla de verdad: el Markdown pasa a HTML
+ * de Telegram (negritas y la tabla en letra de ancho fijo, angosta para celular).
+ */
+export function richToHtml(md: string): string {
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const unesc = (t: string) => t.replace(/\\([\\*_`[\]|<>])/g, '$1')
+  const out: string[] = []
+  const lines = md.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\|.*\|$/.test(lines[i])) {
+      const rows: string[][] = []
+      while (i < lines.length && /^\|.*\|$/.test(lines[i])) {
+        const cells = lines[i]
+          .slice(1, -1)
+          .split(/(?<!\\)\|/)
+          .map((c) => unesc(c.trim()))
+        if (!cells.every((c) => /^:?-+:?$/.test(c))) rows.push(cells)
+        i++
+      }
+      i--
+      out.push(`<pre>${esc(monoTable(rows))}</pre>`)
+      continue
+    }
+    out.push(
+      esc(lines[i])
+        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+        .replace(/\\([\\*_`[\]|])/g, '$1')
+        .replace(/\\(&lt;|&gt;)/g, '$1')
+    )
+  }
+  return out.join('\n')
+}
+
+/** Tabla de ancho fijo para pantalla de celular: el nombre se parte en varias líneas */
+function monoTable(rows: string[][]): string {
+  const NAME = 16
+  const wrap = (t: string) => {
+    const parts: string[] = []
+    let line = ''
+    for (const w of t.split(/\s+/)) {
+      if (!line) line = w
+      else if ((line + ' ' + w).length <= NAME) line += ' ' + w
+      else {
+        parts.push(line)
+        line = w
+      }
+    }
+    if (line) parts.push(line)
+    return parts.flatMap((x) => x.match(new RegExp(`.{1,${NAME}}`, 'g')) ?? [''])
+  }
+  // En la tabla angosta el precio va sin "S/" ni unidad (la unidad ya está en "Hay")
+  const priceOf = (t: string) => t.replace(/^S\/\s*/, '').replace(/\s*\/.*$/, '')
+  const cells = rows.map((r, i) => [r[0] ?? '', i === 0 ? 'S/' : priceOf(r[1] ?? ''), r[2] ?? ''])
+  const w1 = Math.max(...cells.map((r) => r[1].length))
+  const w2 = Math.max(...cells.map((r) => r[2].length))
+  const out: string[] = []
+  for (const r of cells) {
+    const name = wrap(r[0])
+    const price = r[1]
+    out.push(`${name[0].padEnd(NAME)} ${price.padStart(w1)} ${r[2].padStart(w2)}`.trimEnd())
+    for (const extra of name.slice(1)) out.push(extra)
+  }
+  return out.join('\n')
+}
+
 function lookupText(p: Proposal): string {
   const L: string[] = []
   for (const l of p.lookups) {
@@ -534,28 +658,63 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
 }
 
 /** El mensaje que se manda después de cada paso */
+/**
+ * Arma el mensaje: "text" normal y, si hay consultas de precio, "rich" con
+ * las mismas partes pero las consultas como tabla.
+ */
+class Parts {
+  text: string[] = []
+  rich: string[] = []
+  lookup = false
+  add(t: string) {
+    this.text.push(t)
+    this.rich.push(mdEscape(t))
+  }
+  addLookup(p: Proposal) {
+    const t = lookupText(p)
+    if (!t) return false
+    this.text.push(t)
+    this.rich.push(lookupRich(p))
+    this.lookup = true
+    return true
+  }
+  reply(buttons?: ChatButton[][]): ChatReply {
+    return {
+      text: this.text.join('\n\n'),
+      ...(buttons ? { buttons } : {}),
+      ...(this.lookup ? { rich: this.rich.join('\n\n') } : {}),
+    }
+  }
+}
+
 export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []): ChatReply {
   const p = s.proposal
   const ev = evaluate(s, isAdmin)
   s.awaiting = ev.awaiting
-  const parts: string[] = []
-  if (warnings.length) parts.push(warnings.map((w) => `⚠️ ${w}`).join('\n'))
-  const looks = p ? lookupText(p) : ''
-  if (looks) parts.push(looks)
+  const parts = new Parts()
+  if (warnings.length) parts.add(warnings.map((w) => `⚠️ ${w}`).join('\n'))
+  const looks = p ? parts.addLookup(p) : false
   if (!ev.hasContent) {
     const q = p?.question
-    if (q) parts.push(q)
-    else if (!looks) parts.push('No entendí qué registrar. Cuéntame qué llegó, qué se vendió o qué precio cambia.')
-    return { text: parts.join('\n\n') }
+    if (q) parts.add(q)
+    else if (!looks) parts.add('No entendí qué registrar. Cuéntame qué llegó, qué se vendió o qué precio cambia.')
+    return parts.reply()
   }
-  parts.push(ev.summary)
+  parts.add(ev.summary)
   if (ev.ready) {
-    if (p?.question) parts.push(p.question)
-    parts.push('¿Lo guardo?')
+    if (p?.question) parts.add(p.question)
+    parts.add('¿Lo guardo?')
   } else if (ev.question) {
-    parts.push(ev.question)
+    parts.add(ev.question)
   }
-  return { text: parts.join('\n\n'), buttons: ev.buttons }
+  return parts.reply(ev.buttons)
+}
+
+/** Antepone un texto a la respuesta (en los dos formatos) */
+export function prependReply(reply: ChatReply, plain: string, rich = mdEscape(plain)): ChatReply {
+  reply.text = `${plain}\n\n${reply.text}`
+  if (reply.rich) reply.rich = `${rich}\n\n${reply.rich}`
+  return reply
 }
 
 /** Resumen para la IA: así está la propuesta con lo ya elegido */
@@ -625,17 +784,16 @@ export function dropProposal(s: ChatState) {
  * pendiente de guardar, se recuerda debajo con sus botones.
  */
 export function conversationReply(s: ChatState, p: Proposal, isAdmin: boolean): ChatReply {
-  const parts: string[] = []
-  if (p.answer) parts.push(p.answer)
-  const looks = lookupText(p)
-  if (looks) parts.push(looks)
-  if (!parts.length) parts.push('No guardé nada. Cuéntame qué llegó, qué se vendió o pregúntame un precio.')
+  const parts = new Parts()
+  if (p.answer) parts.add(p.answer)
+  const looks = parts.addLookup(p)
+  if (!p.answer && !looks) parts.add('No guardé nada. Cuéntame qué llegó, qué se vendió o pregúntame un precio.')
   const ev = evaluate(s, isAdmin)
   s.awaiting = ev.awaiting
-  if (!ev.hasContent) return { text: parts.join('\n\n') }
+  if (!ev.hasContent) return parts.reply()
   const pending = replyFor(s, isAdmin)
-  parts.push(`Sigue pendiente de guardar:\n${pending.text}`)
-  return { text: parts.join('\n\n'), buttons: pending.buttons }
+  parts.add(`Sigue pendiente de guardar:\n${pending.text}`)
+  return parts.reply(pending.buttons)
 }
 
 // ── Respuestas sin IA (botones y números sueltos) ───────────────────────────

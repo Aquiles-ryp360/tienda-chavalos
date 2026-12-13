@@ -1,6 +1,6 @@
 import 'server-only'
 import { createHmac, timingSafeEqual } from 'crypto'
-import type { ChatReply } from '@backend/API/chat-flow'
+import { richToHtml, type ChatReply } from '@backend/API/chat-flow'
 
 /**
  * Bot de Telegram del asistente. Solo necesita TELEGRAM_BOT_TOKEN (de
@@ -50,8 +50,46 @@ export async function tg<T = unknown>(method: string, body: Record<string, unkno
 
 const MAX_TEXT = 4000
 
+function keyboard(reply: ChatReply) {
+  return reply.buttons?.length
+    ? {
+        reply_markup: {
+          inline_keyboard: reply.buttons.map((row) =>
+            row.map((b) => ({ text: b.label.slice(0, 60), callback_data: b.data.slice(0, 64) }))
+          ),
+        },
+      }
+    : {}
+}
+
+/**
+ * Respuestas a consultas: primero como mensaje enriquecido (Telegram dibuja la
+ * tabla de verdad). Si Telegram no lo acepta, la tabla va en letra de ancho
+ * fijo; y si eso también falla, el texto normal de siempre.
+ */
+async function sendRich(chatId: number | string, reply: ChatReply): Promise<boolean> {
+  if (!reply.rich || reply.rich.length > 30_000) return false
+  try {
+    await tg('sendRichMessage', { chat_id: chatId, rich_message: { markdown: reply.rich }, ...keyboard(reply) })
+    console.info('[telegram] consulta enviada como tabla')
+    return true
+  } catch (error) {
+    console.warn('[telegram] sin tabla enriquecida, uso letra de ancho fijo:', error instanceof Error ? error.message : error)
+  }
+  const html = richToHtml(reply.rich)
+  if (html.length > MAX_TEXT) return false
+  try {
+    await tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...keyboard(reply) })
+    return true
+  } catch (error) {
+    console.warn('[telegram] HTML rechazado, mando texto normal:', error instanceof Error ? error.message : error)
+    return false
+  }
+}
+
 /** Manda la respuesta del asistente (en partes si es muy larga; los botones van en la última) */
 export async function sendReply(chatId: number | string, reply: ChatReply) {
+  if (await sendRich(chatId, reply)) return
   const chunks: string[] = []
   let rest = reply.text || '…'
   while (rest.length > MAX_TEXT) {
@@ -66,15 +104,7 @@ export async function sendReply(chatId: number | string, reply: ChatReply) {
       chat_id: chatId,
       text: chunks[i],
       link_preview_options: { is_disabled: true },
-      ...(last && reply.buttons?.length
-        ? {
-            reply_markup: {
-              inline_keyboard: reply.buttons.map((row) =>
-                row.map((b) => ({ text: b.label.slice(0, 60), callback_data: b.data.slice(0, 64) }))
-              ),
-            },
-          }
-        : {}),
+      ...(last ? keyboard(reply) : {}),
     })
   }
 }
