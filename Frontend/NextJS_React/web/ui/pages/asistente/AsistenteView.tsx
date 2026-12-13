@@ -1750,6 +1750,11 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
             ))}
           </ul>
         )}
+        {(l.related ?? []).length > 0 && (
+          <small className={styles.unit}>
+            También tenemos: {(l.related ?? []).map((p) => `${p.name} (${money(p.basePrice)})`).join(', ')}
+          </small>
+        )}
       </div>
     ))
   }

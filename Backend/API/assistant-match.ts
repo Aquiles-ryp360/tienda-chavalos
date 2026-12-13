@@ -439,3 +439,37 @@ export function relatedIndices<T extends MatchProduct & { sku?: string | null }>
   scored.sort((a, b) => b.score - a.score || a.i - b.i)
   return scored.slice(0, max).map((x) => x.i)
 }
+
+/**
+ * Para una consulta de precios: lo que pidió (el "qué es" del producto coincide:
+ * "cemento" → Cemento Portland, Cemento Rumi) y aparte otros relacionados
+ * (Clavo de Cemento). Palabras de empaque como "bolsa" o "caja" no cuentan.
+ */
+export function lookupProducts<T extends MatchProduct & { sku?: string | null }>(
+  query: string,
+  catalog: T[],
+  maxMain = 8,
+  maxRelated = 4
+): { main: T[]; related: T[] } {
+  const words = [...new Set(tokens(query))].filter((w) => !NOT_PRODUCT_WORDS.has(w) && !NOT_TOPIC_WORDS.has(w))
+  const cleaned = words.length ? words.join(' ') : query
+  const found = searchCatalog(cleaned, catalog, { max: 15, minScore: 0.45 })
+  if (!found.length) return { main: [], related: [] }
+  const content = words.filter((w) => !isNumberWord(w))
+  const top = found[0].score
+  const isMain = (r: (typeof found)[number]) => {
+    const head = headOf(nameTokens(r.product))
+    const headHit = !content.length || (head !== null && content.some((w) => w === head || wordSimilarity(w, head) >= 0.75))
+    return headHit && r.score >= top * 0.75
+  }
+  let main = found.filter(isMain)
+  if (!main.length) main = found.filter((r) => r.score >= top - 1e-9)
+  const ids = new Set(main.map((r) => r.product.id))
+  return {
+    main: main.slice(0, maxMain).map((r) => r.product),
+    related: found
+      .filter((r) => !ids.has(r.product.id))
+      .slice(0, maxRelated)
+      .map((r) => r.product),
+  }
+}

@@ -1,5 +1,5 @@
 import { prisma } from '@web/lib/prisma'
-import { findRelated, findSiblings, findSimilar, relatedIndices, wordHints } from './assistant-match'
+import { findSiblings, findSimilar, lookupProducts, relatedIndices, wordHints } from './assistant-match'
 
 /**
  * Asistente por voz o texto (etapa 3).
@@ -507,7 +507,8 @@ PRIMERO decide "intencion" del mensaje NUEVO:
 - CHARLA: saluda, agradece o comenta sin pedir nada.
 Puede cambiar de tema cuando quiera: responde a lo que dice AHORA y no mezcles productos de antes que no nombró.
 
-"respuesta": en PREGUNTA o CHARLA, contesta corto y cálido (1 a 3 frases) usando SOLO datos del catálogo de abajo: stock = cuántas unidades base hay; cada presentación dice cuántas unidades base trae y su precio. Ejemplo: stock=80 y paquete=10 → "Hay 80 unidades, o sea 8 paquetes de 10." Si el dato no está, dilo sin inventar. En ACCION, null.
+"respuesta": en PREGUNTA o CHARLA, contesta corto y cálido (1 a 3 frases) usando SOLO datos del catálogo de abajo: stock = cuántas unidades base hay; cada presentación dice cuántas unidades base trae y su precio. Ejemplo: stock=80 y paquete=10 → "Hay 80 unidades, o sea 8 paquetes de 10." Si el dato no está, dilo sin inventar. En ACCION, null. Si pones "consultas", la app muestra una tabla con precio y stock: en "respuesta" NO repitas precios ni cantidades (null o una frase corta sin números).
+FUERA DE TEMA: si pide algo que no es de la tienda (inventario, precios, ventas, entradas, productos), intencion CHARLA, "consultas" vacía y "respuesta": "Solo puedo ayudarte con la tienda: precios, stock, ventas y lo que llega." No listes productos.
 
 MOVIMIENTOS (solo en ACCION). Tipos: ENTRADA (llegó, trajeron, ingresó, descargando), VENTA (vendí, se llevaron, me compraron), SALIDA (se rompió, se perdió, se venció, se usó en casa, se regaló). Un mensaje puede traer varios, en el orden en que los dijo: una ENTRADA por proveedor, una VENTA por cliente o forma de pago, una SALIDA por motivo. Ej.: "estoy descargando 2 paquetes de cinta y me compraron un codo" = una ENTRADA y una VENTA.
 
@@ -916,7 +917,10 @@ export interface ProposalDeactivation {
 /** Respuesta a "¿a cuánto está…?": no guarda nada */
 export interface ProposalLookup {
   query: string
+  /** Lo que preguntó */
   products: CatalogProduct[]
+  /** Otros relacionados, para mostrar aparte y corto */
+  related: CatalogProduct[]
 }
 
 export interface ProposalNote {
@@ -1340,7 +1344,10 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
   })
 
   const lookups: ProposalLookup[] = ai.consultas
-    .map((q) => ({ query: q.trim().slice(0, 60), products: findRelated(q, catalog) }))
+    .map((q) => {
+      const found = lookupProducts(q, catalog)
+      return { query: q.trim().slice(0, 60), products: found.main, related: found.related }
+    })
     .filter((l) => l.query)
 
   for (const o of ai.observaciones) addNote(o, null)
@@ -1364,7 +1371,8 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     lookups,
     notes,
     question: ai.soloConversa ? null : question,
-    answer: ai.respuesta ?? (ai.conteoQuitado ? COUNT_DROPPED_TEXT : null),
+    // La tabla ya muestra precios y stock: no repetirlos en texto
+    answer: (lookups.some((l) => l.products.length) && ai.respuesta && /S\/|\d/.test(ai.respuesta) ? null : ai.respuesta) ?? (ai.conteoQuitado ? COUNT_DROPPED_TEXT : null),
     keepPending: Boolean(ai.soloConversa),
   }
 }

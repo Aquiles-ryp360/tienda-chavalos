@@ -22,6 +22,8 @@ import {
   savedText,
   type ChatReply,
   type ChatState,
+  mdEscape,
+  prependReply,
 } from './chat-flow'
 
 /**
@@ -261,11 +263,11 @@ export async function handleText(
       s.userTexts.push(clean.slice(0, 1000))
       const warnings = loadProposal(s, proposal, isAdmin)
       reply = replyFor(s, isAdmin, warnings)
-      if (proposal.answer) reply.text = `${proposal.answer}\n\n${reply.text}`
+      if (proposal.answer) prependReply(reply, proposal.answer)
     }
     rememberReply(s, reply.text)
     await persist(contact.id, s, isAdmin, Boolean(draft.updatedAt))
-    if (opts.fromAudio) reply.text = `🎤 Entendí: “${clean.slice(0, 300)}”\n\n${reply.text}`
+    if (opts.fromAudio) prependReply(reply, `🎤 Entendí: “${clean.slice(0, 300)}”`, `🎤 **Entendí:** “${mdEscape(clean.slice(0, 300))}”`)
     return reply
   } catch (error) {
     return { text: friendlyError(error) }
