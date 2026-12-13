@@ -1,0 +1,276 @@
+import { randomBytes } from 'crypto'
+import { prisma } from '@web/lib/prisma'
+import { Prisma, UserRole } from '@web/lib/db'
+import * as assistant from './assistant'
+import { saveConfirmed, type SaveResult } from './assistant-save'
+import {
+  answerAwaiting,
+  applyButton,
+  buildPayload,
+  emptyState,
+  evaluate,
+  historyForAi,
+  isNo,
+  isYes,
+  loadProposal,
+  rememberUserText,
+  replyFor,
+  savedText,
+  type ChatReply,
+  type ChatState,
+} from './chat-flow'
+
+/**
+ * Conversación del asistente por chat, con la base de datos. El canal
+ * (Telegram, WhatsApp) solo traduce mensajes, audios y botones a estas
+ * funciones y manda la respuesta. Lo que se guarda pasa por el mismo
+ * saveConfirmed() que la pantalla /asistente, con el usuario conectado al chat.
+ */
+
+export type ChatChannel = 'TELEGRAM' | 'WHATSAPP'
+
+const DRAFT_MINUTES = 30
+const LINK_MINUTES = 15
+
+export interface ChatUser {
+  id: string
+  role: UserRole
+  fullName: string
+}
+
+export interface ContactWithUser {
+  id: string
+  channel: string
+  externalId: string
+  user: ChatUser & { isActive: boolean }
+}
+
+// ── Conectar un chat con un usuario ─────────────────────────────────────────
+
+export async function createLinkCode(userId: string, channel: ChatChannel) {
+  // 12 bytes → 16 caracteres [A-Za-z0-9_-]: sirve en el enlace de Telegram
+  const code = randomBytes(12).toString('base64url')
+  const expiresAt = new Date(Date.now() + LINK_MINUTES * 60_000)
+  await prisma.chatLinkCode.create({ data: { code, userId, channel, expiresAt } })
+  return { code, expiresAt }
+}
+
+/** Usa el código (una sola vez) y conecta el chat. Devuelve el nombre del usuario o null. */
+export async function redeemLinkCode(
+  code: string,
+  channel: ChatChannel,
+  externalId: string,
+  displayName: string | null
+): Promise<string | null> {
+  if (!/^[A-Za-z0-9_-]{10,64}$/.test(code)) return null
+  return prisma.$transaction(async (tx) => {
+    const used = await tx.chatLinkCode.updateMany({
+      where: { code, channel, usedAt: null, expiresAt: { gt: new Date() } },
+      data: { usedAt: new Date() },
+    })
+    if (used.count !== 1) return null
+    const link = await tx.chatLinkCode.findUnique({ where: { code }, include: { user: true } })
+    if (!link || !link.user.isActive) return null
+    await tx.chatContact.upsert({
+      where: { channel_externalId: { channel, externalId } },
+      create: { channel, externalId, userId: link.userId, displayName: displayName?.slice(0, 100) ?? null },
+      update: { userId: link.userId, isActive: true, displayName: displayName?.slice(0, 100) ?? null },
+    })
+    // Un chat nuevo empieza sin nada pendiente
+    await tx.chatDraft.deleteMany({ where: { contact: { channel, externalId } } })
+    return link.user.fullName
+  })
+}
+
+export async function findContact(channel: ChatChannel, externalId: string): Promise<ContactWithUser | null> {
+  const c = await prisma.chatContact.findUnique({
+    where: { channel_externalId: { channel, externalId } },
+    include: { user: { select: { id: true, role: true, fullName: true, isActive: true } } },
+  })
+  if (!c || !c.isActive || !c.user.isActive) return null
+  prisma.chatContact.update({ where: { id: c.id }, data: { lastSeenAt: new Date() } }).catch(() => undefined)
+  return c
+}
+
+export async function listContacts(userId?: string) {
+  const rows = await prisma.chatContact.findMany({
+    where: { isActive: true, ...(userId ? { userId } : {}) },
+    include: { user: { select: { fullName: true } } },
+    orderBy: { createdAt: 'desc' },
+  })
+  return rows.map((r) => ({
+    id: r.id,
+    channel: r.channel,
+    displayName: r.displayName,
+    userId: r.userId,
+    userName: r.user.fullName,
+    createdAt: r.createdAt.toISOString(),
+    lastSeenAt: r.lastSeenAt?.toISOString() ?? null,
+  }))
+}
+
+export async function disconnectContact(id: string, onlyUserId?: string) {
+  const r = await prisma.chatContact.updateMany({
+    where: { id, ...(onlyUserId ? { userId: onlyUserId } : {}) },
+    data: { isActive: false },
+  })
+  if (r.count) await prisma.chatDraft.deleteMany({ where: { contactId: id } })
+  return r.count > 0
+}
+
+// ── Borrador por chat ───────────────────────────────────────────────────────
+
+interface Draft {
+  state: ChatState
+  updatedAt: Date | null
+}
+
+async function loadDraft(contactId: string): Promise<Draft> {
+  const row = await prisma.chatDraft.findUnique({ where: { contactId } })
+  if (!row || row.expiresAt < new Date()) return { state: emptyState(), updatedAt: null }
+  return { state: { ...emptyState(), ...(row.state as unknown as ChatState) }, updatedAt: row.updatedAt }
+}
+
+async function saveDraft(contactId: string, state: ChatState) {
+  const data = {
+    state: state as unknown as Prisma.InputJsonValue,
+    expiresAt: new Date(Date.now() + DRAFT_MINUTES * 60_000),
+  }
+  await prisma.chatDraft.upsert({ where: { contactId }, create: { contactId, ...data }, update: data })
+}
+
+async function clearDraft(contactId: string) {
+  await prisma.chatDraft.deleteMany({ where: { contactId } })
+}
+
+/** Toma el borrador para guardarlo; si otro mensaje ya lo tomó (doble toque), devuelve false */
+async function claimDraft(contactId: string, updatedAt: Date | null) {
+  if (!updatedAt) return false
+  const r = await prisma.chatDraft.deleteMany({ where: { contactId, updatedAt } })
+  return r.count === 1
+}
+
+// ── Mensajes ────────────────────────────────────────────────────────────────
+
+const isAdminRole = (role: UserRole) => role === UserRole.ADMIN || role === UserRole.SUPERADMIN
+
+export const HELP_TEXT =
+  'Cuéntame en un mensaje o un audio lo que pasó en la tienda, por ejemplo:\n' +
+  '• “Llegaron 10 bolsas de cemento Yura a 26 soles”\n' +
+  '• “Vendí 2 palas truper, pagó con Yape”\n' +
+  '• “¿A cuánto está el codo de 4?”\n' +
+  'Te muestro lo que voy a guardar y solo lo guardo cuando me dices “sí”.\n' +
+  'Escribe /cancelar para empezar de nuevo.'
+
+export interface SaveHooks {
+  /** Para que la ruta refresque las listas en caché después de guardar */
+  onSaved?: (result: SaveResult) => void
+}
+
+async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks): Promise<ChatReply> {
+  const isAdmin = isAdminRole(contact.user.role)
+  if (!evaluate(draft.state, isAdmin).ready) return replyFor(draft.state, isAdmin)
+  if (!(await claimDraft(contact.id, draft.updatedAt))) {
+    return { text: 'Eso ya se guardó o se canceló. Cuéntame lo siguiente cuando quieras.' }
+  }
+  const result = await saveConfirmed(buildPayload(draft.state), contact.user)
+  hooks.onSaved?.(result)
+  if (result.status === 201 || result.status === 207) return { text: savedText(result.body) }
+  // No se guardó nada: se devuelve el borrador para corregir
+  await saveDraft(contact.id, draft.state)
+  const again = replyFor(draft.state, isAdmin)
+  return {
+    text: `⚠️ No se guardó: ${result.body.error ?? 'error inesperado'}\n\nCorrígelo con un mensaje o cancela.`,
+    buttons: again.buttons,
+  }
+}
+
+function friendlyError(error: unknown): string {
+  if (error instanceof assistant.AssistantError) return error.message
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return 'La IA tardó mucho. Intenta de nuevo.'
+  }
+  console.error('[chat] Error del asistente:', error)
+  return 'No pude procesar el mensaje. Intenta de nuevo en un momento.'
+}
+
+/** Un mensaje de texto (o un audio ya transcrito) */
+export async function handleText(
+  contact: ContactWithUser,
+  text: string,
+  opts: SaveHooks & { fromAudio?: boolean } = {}
+): Promise<ChatReply> {
+  const isAdmin = isAdminRole(contact.user.role)
+  const clean = text.trim().slice(0, 2000)
+  if (!clean) return { text: HELP_TEXT }
+  const draft = await loadDraft(contact.id)
+  const s = draft.state
+
+  if (s.proposal && isNo(clean)) {
+    await clearDraft(contact.id)
+    return { text: 'Listo, no guardé nada. Cuéntame otra cosa cuando quieras.' }
+  }
+  if (s.proposal && isYes(clean)) return doSave(contact, draft, opts)
+
+  // Respuesta corta a lo que pregunté (cuánto trae la caja, el precio, el motivo)
+  if (answerAwaiting(s, clean)) {
+    s.userTexts.push(clean.slice(0, 200))
+    const reply = replyFor(s, isAdmin)
+    await saveDraft(contact.id, s)
+    return reply
+  }
+
+  // Todo lo demás lo interpreta la IA, con la conversación desde el último guardado
+  try {
+    if (!assistant.hasGroqKey()) return { text: 'Falta la clave de la IA en el servidor. Avísale al administrador.' }
+    const catalog = await assistant.loadCatalog()
+    if (!catalog.length) return { text: 'No hay productos activos en el catálogo.' }
+    const ai = await assistant.interpretText(clean, catalog, historyForAi(s))
+    rememberUserText(s, clean)
+    const warnings = loadProposal(s, assistant.buildProposal(ai, catalog, isAdmin), isAdmin)
+    const reply = replyFor(s, isAdmin, warnings)
+    if (evaluate(s, isAdmin).hasContent) await saveDraft(contact.id, s)
+    else if (draft.updatedAt) await clearDraft(contact.id)
+    if (opts.fromAudio) reply.text = `🎤 Entendí: “${clean.slice(0, 300)}”\n\n${reply.text}`
+    return reply
+  } catch (error) {
+    return { text: friendlyError(error) }
+  }
+}
+
+/** Un audio (nota de voz): se transcribe con el mismo modelo que la pantalla */
+export async function handleAudio(
+  contact: ContactWithUser,
+  audio: Blob,
+  filename: string,
+  hooks: SaveHooks = {}
+): Promise<ChatReply> {
+  try {
+    if (!assistant.hasGroqKey()) return { text: 'Falta la clave de la IA en el servidor. Avísale al administrador.' }
+    const catalog = await assistant.loadCatalog()
+    const text = await assistant.transcribeAudio(audio, filename, catalog)
+    return handleText(contact, text, { ...hooks, fromAudio: true })
+  } catch (error) {
+    return { text: friendlyError(error) }
+  }
+}
+
+/** Un botón tocado */
+export async function handleButton(contact: ContactWithUser, data: string, hooks: SaveHooks = {}): Promise<ChatReply> {
+  const isAdmin = isAdminRole(contact.user.role)
+  const draft = await loadDraft(contact.id)
+  if (data === 'x') {
+    if (draft.updatedAt) await clearDraft(contact.id)
+    return { text: 'Listo, no guardé nada. Cuéntame otra cosa cuando quieras.' }
+  }
+  if (!draft.state.proposal) return { text: 'Eso ya se guardó, se canceló o venció. Cuéntame de nuevo qué pasó.' }
+  if (data === 'g') return doSave(contact, draft, hooks)
+  if (!applyButton(draft.state, data)) return replyFor(draft.state, isAdmin)
+  const reply = replyFor(draft.state, isAdmin)
+  await saveDraft(contact.id, draft.state)
+  return reply
+}
+
+export async function cancelDraft(contactId: string) {
+  await clearDraft(contactId)
+}

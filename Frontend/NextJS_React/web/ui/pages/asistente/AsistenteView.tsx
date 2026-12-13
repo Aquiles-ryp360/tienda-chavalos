@@ -1789,6 +1789,9 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       <main className={styles.container}>
         <div className={styles.topRow}>
           <h1 className={styles.title}>🎤 Asistente</h1>
+          <Link href="/asistente/telegram" className={styles.notesLink}>
+            ✈️ Telegram
+          </Link>
           {isAdmin && (
             <Link href="/asistente/observaciones" className={styles.notesLink}>
               📝 Observaciones{pendingNotes > 0 ? ` (${pendingNotes})` : ''}
