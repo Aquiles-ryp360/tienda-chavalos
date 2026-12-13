@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
 
     const ai = await assistant.interpretText(text, catalog, history)
     const canManage = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
-    const proposal = assistant.buildProposal(ai, catalog, canManage)
+    const proposal = assistant.buildProposal(ai, catalog, canManage, text)
 
     return NextResponse.json({ transcript: text, proposal })
   } catch (error: unknown) {

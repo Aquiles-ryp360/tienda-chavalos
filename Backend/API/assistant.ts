@@ -533,7 +533,7 @@ const EXTRA_PROMPT = `CAMBIOS AL CATÁLOGO (solo si lo pide; si no sabes de qué
 
 const UNIT_LIST = UNITS.join(', ')
 
-const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas vacías si no aplica):
+const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas vacías si no aplica). "dicho" es SOLO el nombre del producto tal como lo dijo ("pala trupe"), nunca la frase entera. Si el nombre se parece a uno del catálogo y el precio que menciona es su precio actual, ese es el producto.
 {"intencion":"ACCION|PREGUNTA|CHARLA","respuesta":texto|null,
 "movimientos":[{"tipo":"ENTRADA|VENTA|SALIDA","items":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número,"candidatos":[#],"costoUnitario":número|null,"precioUnitario":número|null,"precioTotal":número|null,"nuevoNombre":texto|null,"nuevaUnidad":unidad|null,"empaque":texto|null}],"metodoPago":"EFECTIVO|TARJETA|TRANSFERENCIA|YAPE"|null,"cliente":texto|null,"proveedor":texto|null,"motivo":texto|null}],
 "conteos":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número}],
@@ -758,7 +758,7 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
       { role: 'user', content: text },
     ],
     response_format: { type: 'json_object' },
-    reasoning_effort: 'low',
+    reasoning_effort: 'medium',
     max_completion_tokens: 2500,
   })
 
@@ -824,7 +824,21 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
     console.error('[asistente] Respuesta de IA con formato inesperado')
     throw new AssistantError('No pude entender bien. Intenta decirlo de otra forma.', 502, 'BAD_AI_OUTPUT')
   }
+  logChoices(result, catalog)
   return guardWrites(result, text, ctx.history.some((t) => PENDING_RE.test(t.content)))
+}
+
+/** Deja en los registros qué producto eligió la IA para cada cosa (para revisar fallos) */
+function logChoices(ai: AiResult, catalog: CatalogProduct[]) {
+  const name = (n: number | null) => (n !== null && n >= 1 && n <= catalog.length ? catalog[n - 1].name : null)
+  const pick = (dicho: string, n: number | null) => `${dicho.slice(0, 40)} → ${name(n) ?? '(no sabe)'}`
+  const eligio = [
+    ...ai.movimientos.flatMap((m) => m.items.map((it) => `${m.tipo}: ${pick(it.dicho, it.producto)}`)),
+    ...ai.cambiosPrecio.map((c) => `PRECIO ${c.modo} ${c.valor}: ${pick(c.dicho, c.producto)}`),
+    ...ai.conteos.map((c) => `CONTEO ${c.cantidad}: ${pick(c.dicho, c.producto)}`),
+    ...ai.desactivar.map((d) => `QUITAR: ${pick(d.dicho, d.producto)}`),
+  ]
+  console.info('[asistente] eligió', { intencion: ai.intencion, eligio })
 }
 
 // ── Propuesta para confirmar ───────────────────────────────────────────────
@@ -975,7 +989,28 @@ function money(n: number) {
  * administrador (precio guardado, presentación nueva, conteo) se convierten en
  * observaciones para revisarlas después.
  */
-export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage: boolean): Proposal {
+/**
+ * Precio como pista para elegir entre parecidos: si la persona dijo un número
+ * que es el precio actual de uno solo de ellos ("la pala trupe, 34.97"), es ese.
+ * Se ignora el precio nuevo (si dijo "ponle 35", el 35 no ayuda a elegir).
+ */
+export function pickByCurrentPrice<T extends CatalogProduct>(candidates: T[], text: string, ignore: number[] = []): T | null {
+  const said = new Set(
+    (normalizeNumbers(text).match(/\d+(?:\.\d+)?/g) ?? [])
+      .map(Number)
+      .filter((n) => n > 0 && !ignore.some((x) => Math.abs(x - n) < 0.005))
+      .map((n) => n.toFixed(2))
+  )
+  if (!said.size) return null
+  const hits = candidates.filter((c) => c.presentations.some((pr) => said.has(round2(pr.price).toFixed(2))) || said.has(round2(c.basePrice).toFixed(2)))
+  return hits.length === 1 ? hits[0] : null
+}
+
+function normalizeNumbers(text: string) {
+  return text.replace(/(\d),(\d)/g, '$1.$2')
+}
+
+export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage: boolean, text = ''): Proposal {
   const byNumber = (n: number | null) => (n !== null && n >= 1 && n <= catalog.length ? catalog[n - 1] : null)
   const notes: ProposalNote[] = []
   const addNote = (text: string, productId: string | null) => {
@@ -1118,12 +1153,32 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
   })
 
   const priceChanges: ProposalPriceChange[] = []
+  /** Parecidos a lo dicho; si la IA puso una frase larga, se buscan sus palabras de producto */
+  const similarTo = (said: string) => {
+    if (!said.trim()) return []
+    const found = findSimilar(said, said, catalog, 6)
+    return found.length ? found : relatedIndices(said, catalog, 6).map((i) => catalog[i])
+  }
   ai.cambiosPrecio.forEach((c, index) => {
     const said = c.dicho.slice(0, 120)
-    const aiProduct = byNumber(c.producto)
+    const ignore = c.modo === 'FIJO' ? [c.valor] : []
+    let aiProduct = byNumber(c.producto)
+    let byPrice = false
+    if (!aiProduct && said.trim()) {
+      // La IA no supo cuál: si el precio que dijo es el de uno solo de los parecidos, es ese
+      const guess = pickByCurrentPrice(similarTo(said), `${said} ${text}`, ignore)
+      if (guess) [aiProduct, byPrice] = [guess, true]
+    }
+    if (aiProduct && !byPrice && !ambiguous.has(aiProduct.id)) {
+      const siblings = findSiblings(aiProduct, c.dicho, catalog)
+      if (siblings.length) {
+        const guess = pickByCurrentPrice([aiProduct, ...siblings], `${said} ${text}`, ignore)
+        if (guess) [aiProduct, byPrice] = [guess, true]
+      }
+    }
     if (!aiProduct) {
       // La IA no supo cuál: buscar parecidos y que la persona elija
-      const candidates = said.trim() ? findSimilar(said, said, catalog, 6) : []
+      const candidates = similarTo(said)
       if (!candidates.length) {
         askWhich('A qué producto le cambio el precio', said)
         return
@@ -1150,7 +1205,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     }
     // Si el producto está por elegir (o hay varios parecidos), el precio se calcula al elegir
     const linked = ambiguous.get(aiProduct.id)
-    const siblings = linked ? [] : findSiblings(aiProduct, c.dicho, catalog)
+    const siblings = linked || byPrice ? [] : findSiblings(aiProduct, c.dicho, catalog)
     const candidates = linked ? linked.candidates : siblings.length ? [aiProduct, ...siblings].slice(0, 6) : []
     if (candidates.length) {
       if (!canManage) {
