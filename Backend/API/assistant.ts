@@ -880,7 +880,16 @@ function completionContent(r: ChatAnswer, extra: Record<string, unknown>): unkno
   }
 }
 
+/** Tiempo total para la IA: Vercel corta la función al minuto y antes hay que leer la base */
+const AI_BUDGET_MS = 52_000
+/** Hydrogen piensa más: hasta 35 s, y lo que sobra queda para Groq */
+const GEMINI_TIMEOUT_MS = 35_000
+/** Debajo de esto no vale la pena otro intento con Groq */
+const MIN_GROQ_MS = 6_000
+
 export async function interpretText(text: string, catalog: CatalogProduct[], history: ChatTurn[] = []): Promise<AiResult> {
+  const deadline = Date.now() + AI_BUDGET_MS
+  const left = () => deadline - Date.now()
   const ctx = promptContext(text, catalog, history)
   const hints = hintsForPrompt(text, catalog)
   const system = [
@@ -909,29 +918,30 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
   // 1. Gemini: entiende mejor. Si falta su clave, falla o se satura, sigue Groq.
   if (geminiKey()) {
     const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
-    // 20 s como máximo, para que Groq aún alcance a responder dentro del minuto
-    const g = await chatCompletion('gemini', model, messages, 20_000)
+    const g = await chatCompletion('gemini', model, messages, GEMINI_TIMEOUT_MS)
     const result = g.ok ? finish(g) : null
     if (result) return result
     console.warn('[asistente] Gemini no sirvió; sigo con Groq', g.status, g.ok ? 'formato inesperado' : g.raw.slice(0, 200))
   }
 
-  // 2. Groq, con reintento ante el límite por minuto
+  // 2. Groq, con reintento ante el límite por minuto, sin pasarse del tiempo total.
+  // Si Hydrogen ya gastó casi todo, queda un solo intento rápido.
   const model = process.env.GROQ_MODEL?.trim() || DEFAULT_CHAT_MODEL
-  const call = (m: string, timeoutMs = 30_000) => chatCompletion('groq', m, messages, timeoutMs)
+  const call = (m: string, timeoutMs = 30_000) => chatCompletion('groq', m, messages, Math.max(2_000, Math.min(timeoutMs, left())))
+  const canRetry = (extraWaitMs = 0) => left() - extraWaitMs >= MIN_GROQ_MS
 
   let r = await call(model)
   // Límite por minuto: esperar lo que pide Groq (si es poco) y probar una vez más
   if (r.status === 429) {
     const wait = retryAfterSeconds(r.raw)
-    if (wait !== null && wait <= 12) {
+    if (wait !== null && wait <= 12 && canRetry(wait * 1000 + 500)) {
       console.warn(`[asistente] Groq al límite; reintento en ${wait.toFixed(1)} s`)
       await sleep(Math.ceil((wait + 0.5) * 1000))
       r = await call(model, 20_000)
     }
   }
   // Sigue al límite: el modelo de respaldo tiene su propio límite
-  if (r.status === 429 && model !== FALLBACK_CHAT_MODEL) {
+  if (r.status === 429 && model !== FALLBACK_CHAT_MODEL && canRetry()) {
     console.warn('[asistente] Groq sigue al límite; uso el modelo de respaldo', FALLBACK_CHAT_MODEL)
     r = await call(FALLBACK_CHAT_MODEL, 20_000)
   }
@@ -945,7 +955,7 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
     } catch {
       // seguir con el reintento
     }
-    r = await call(r.model, 20_000)
+    if (canRetry()) r = await call(r.model, 20_000)
   }
   if (!r.ok) groqFailureFrom(r.status, r.raw)
 

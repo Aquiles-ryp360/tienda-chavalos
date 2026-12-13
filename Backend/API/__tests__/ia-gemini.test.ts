@@ -93,3 +93,50 @@ test('sin clave de Gemini: solo Groq, como antes', async () => {
   assert.equal(seen.length, 1)
   assert.ok(seen[0].url.includes('groq.com'))
 })
+
+// Tiempos: Hydrogen tiene hasta 35 s y Groq usa lo que quede del minuto
+function spyTimeouts() {
+  const real = AbortSignal.timeout.bind(AbortSignal)
+  const asked: number[] = []
+  AbortSignal.timeout = (ms: number) => {
+    asked.push(ms)
+    return real(ms)
+  }
+  return { asked, restore: () => (AbortSignal.timeout = real) }
+}
+
+test('Hydrogen tiene hasta 35 segundos para pensar', async () => {
+  const spy = spyTimeouts()
+  try {
+    mockFetch(() => new Response(answer('Gemini: S/ 38'), { status: 200 }))
+    await interpretText('precio del cemento', catalog)
+    assert.deepEqual(spy.asked, [35_000])
+  } finally {
+    spy.restore()
+  }
+})
+
+test('si Hydrogen se tardó, Groq hace un solo intento rápido y no se pasa del minuto', async () => {
+  const spy = spyTimeouts()
+  const realNow = Date.now
+  let extra = 0
+  Date.now = () => realNow() + extra
+  try {
+    let groqCalls = 0
+    globalThis.fetch = (async (url: string | URL) => {
+      if (String(url).includes('generativelanguage')) {
+        extra += 35_000 // Hydrogen agotó su tiempo
+        throw new Error('The operation was aborted due to timeout')
+      }
+      groqCalls++
+      extra += 12_000 // Groq al límite: pide esperar 10 s
+      return new Response('{"error":{"message":"Rate limit reached. Please try again in 10s."}}', { status: 429 })
+    }) as typeof fetch
+    await assert.rejects(interpretText('precio del cemento', catalog))
+    assert.equal(groqCalls, 1, 'no reintenta sin tiempo')
+    assert.ok(spy.asked[1] <= 17_000, `Groq con lo que queda: ${spy.asked[1]}`)
+  } finally {
+    Date.now = realNow
+    spy.restore()
+  }
+})
