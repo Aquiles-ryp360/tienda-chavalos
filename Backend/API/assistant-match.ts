@@ -378,3 +378,62 @@ export function wordHints<T extends MatchProduct>(text: string, catalog: T[], ma
   }
   return hints
 }
+
+/**
+ * Palabras de empaque, unidades y preguntas: no dicen de qué producto se
+ * habla ("80 paquetes" no es el producto "Soquete"), así que no sirven para
+ * elegir qué productos mandarle a la IA ni para saber si cambió el tema.
+ */
+const NOT_TOPIC_WORDS = new Set([
+  'paquete', 'unidad', 'caja', 'bolsa', 'rollo', 'kilo', 'metro', 'litro', 'docena', 'ciento', 'par', 'juego', 'galon',
+  'saco', 'bulto', 'pieza', 'mitad', 'cuanta', 'cuanto', 'cual', 'cuale', 'donde', 'como', 'queda', 'quedan', 'tiene',
+  'tienen', 'tiene', 'tienes', 'tenemo', 'esta', 'estan', 'son', 'era', 'eran', 'refiero', 'sea', 'osea', 'entonce',
+  'gracia', 'hola', 'buena', 'bueno', 'dia', 'tarde', 'noche', 'stock', 'quedo', 'sale', 'salen', 'vale', 'valen',
+])
+
+/**
+ * Productos del catálogo que tienen que ver con un texto (índices desde 0),
+ * del más al menos relacionado: comparten una palabra o una parecida
+ * (plural, mal escrita o mal dictada). Así a la IA se le manda solo lo que
+ * hace falta (unos 30 productos) en vez del catálogo entero.
+ */
+export function relatedIndices<T extends MatchProduct & { sku?: string | null }>(
+  text: string,
+  catalog: T[],
+  max = 30
+): number[] {
+  const words = [...new Set(tokens(text))].filter(
+    (w) => !NOT_PRODUCT_WORDS.has(w) && !NOT_TOPIC_WORDS.has(w) && (isNumberWord(w) || w.length >= 3)
+  )
+  const content = words.filter((w) => !isNumberWord(w))
+  if (!content.length) return []
+  const lower = text.toLowerCase()
+  const scored: Array<{ i: number; score: number }> = []
+  catalog.forEach((p, i) => {
+    const name = nameTokens(p)
+    let score = 0
+    let hit = false
+    for (const w of content) {
+      let best = 0
+      for (const v of name) {
+        const sim = wordSimilarity(w, v)
+        if (sim > best) best = sim
+        if (best === 1) break
+      }
+      if (best >= 0.65) {
+        score += best
+        hit = true
+      }
+    }
+    if (p.sku && p.sku.length >= 3 && lower.includes(p.sku.toLowerCase())) {
+      score += 2
+      hit = true
+    }
+    if (!hit) return
+    // Las medidas que coinciden ayudan a ordenar (clavo de 2" antes que el de 3")
+    for (const w of words) if (isNumberWord(w) && name.includes(w)) score += 0.5
+    scored.push({ i, score })
+  })
+  scored.sort((a, b) => b.score - a.score || a.i - b.i)
+  return scored.slice(0, max).map((x) => x.i)
+}
