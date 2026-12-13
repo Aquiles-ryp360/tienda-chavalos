@@ -1,0 +1,738 @@
+import type {
+  AssistantUnit,
+  CatalogPresentation,
+  CatalogProduct,
+  ChatTurn,
+  Proposal,
+  ProposalItem,
+  ProposalMovement,
+  ProposalPriceChange,
+} from './assistant'
+import { priceTarget } from './assistant'
+import type { ConfirmInput } from './assistant-save'
+
+/**
+ * El asistente por chat (Telegram ahora, WhatsApp después), sin depender del
+ * canal: arma la conversación sobre la misma propuesta que usa la pantalla
+ * /asistente. Aquí no hay base de datos ni red, para poder probarlo.
+ *
+ * Flujo: la persona escribe o manda un audio → la IA arma la propuesta → el
+ * bot pregunta lo que falta (de a una cosa, con botones cuando se puede) →
+ * cuando todo está claro muestra el resumen con "Guardar" y "Cancelar".
+ * Nada se guarda sin que la persona diga "sí" o toque "Guardar".
+ */
+
+export interface ChatButton {
+  label: string
+  /** Corto: Telegram acepta hasta 64 bytes */
+  data: string
+}
+
+export interface ChatReply {
+  text: string
+  buttons?: ChatButton[][]
+}
+
+export type Awaiting =
+  | { kind: 'pack'; key: string }
+  | { kind: 'price'; key: string }
+  | { kind: 'reason'; key: string }
+  | null
+
+export interface ChatState {
+  proposal: Proposal | null
+  /** Conversación para la IA desde el último guardado (lo que escribió y el resumen) */
+  history: ChatTurn[]
+  /** Lo que la persona escribió o dictó (se guarda como texto original) */
+  userTexts: string[]
+  /** Lo que ya eligió o contestó, para no volver a preguntarlo si la IA rehace la propuesta */
+  chosen: Record<string, string>
+  packSize: Record<string, number>
+  packSkip: Record<string, true>
+  price: Record<string, number>
+  newOk: Record<string, true>
+  reason: Record<string, string>
+  awaiting: Awaiting
+}
+
+export function emptyState(): ChatState {
+  return {
+    proposal: null,
+    history: [],
+    userTexts: [],
+    chosen: {},
+    packSize: {},
+    packSkip: {},
+    price: {},
+    newOk: {},
+    reason: {},
+    awaiting: null,
+  }
+}
+
+// ── Utilidades ──────────────────────────────────────────────────────────────
+
+export function norm(s: string) {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .trim()
+}
+
+function fmtQty(n: number) {
+  return Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')
+}
+
+function money(n: number) {
+  return `S/ ${n.toFixed(2)}`
+}
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100
+}
+
+function round3(n: number) {
+  return Math.round(n * 1000) / 1000
+}
+
+function cut(s: string, n: number) {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+
+/** "caja de 25 kg" → "caja" */
+export function packageWord(said: string) {
+  const skip = new Set(['de', 'del', 'con', 'los', 'las', 'una', 'uno', 'por'])
+  const w = norm(said)
+    .split(/[^a-z]+/)
+    .find((x) => x.length > 2 && !skip.has(x))
+  if (!w) return norm(said)
+  return w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w
+}
+
+function presentationOf(product: CatalogProduct, presentationId: string | null): CatalogPresentation {
+  return product.presentations.find((p) => p.id === presentationId) ?? product.presentations[0]
+}
+
+function defaultPresentation(product: CatalogProduct): CatalogPresentation | undefined {
+  return product.presentations.find((p) => p.isDefault) ?? product.presentations[0]
+}
+
+function basePresentation(product: CatalogProduct) {
+  return (
+    product.presentations.find((p) => p.factor === 1 && p.id === null) ??
+    product.presentations.find((p) => p.factor === 1) ??
+    null
+  )
+}
+
+function resolvePriceChange(c: ProposalPriceChange, product: CatalogProduct): ProposalPriceChange {
+  const pres = defaultPresentation(product)
+  const t = pres
+    ? priceTarget(product, pres)
+    : { presentationId: null, name: product.unit, factor: 1, oldPrice: product.basePrice }
+  const raw = c.mode === 'FIJO' ? c.value : c.mode === 'MONTO' ? t.oldPrice + c.value : t.oldPrice * (1 + c.value / 100)
+  return {
+    ...c,
+    product,
+    candidates: [],
+    presentationId: t.presentationId,
+    targetName: t.name,
+    targetFactor: t.factor,
+    oldPrice: t.oldPrice,
+    newPrice: round2(raw),
+  }
+}
+
+/** Un número suelto como respuesta ("12", "trae 12", "S/ 3.50", "a 4 soles") */
+export function parseNumberAnswer(text: string): number | null {
+  const t = text.trim()
+  if (t.length > 40) return null
+  const nums = t.match(/\d+(?:[.,]\d+)?/g)
+  if (!nums || nums.length !== 1) return null
+  const n = Number(nums[0].replace(',', '.'))
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+export function isYes(text: string) {
+  return /^(si+|sip|ok(ey|a)?|dale|ya|listo|correcto|confirm[oa]|guard(a|alo|ar)|si,? guard(a|alo))[\s.!👍✅]*$/u.test(norm(text))
+}
+
+export function isNo(text: string) {
+  return /^(no+|cancel(a|ar|alo)|borr(a|alo)|olvid(a|alo)|nada)[\s.!❌]*$/u.test(norm(text))
+}
+
+// ── Lectura de la propuesta (igual que la pantalla) ─────────────────────────
+
+interface Entry {
+  it: ProposalItem
+  m: ProposalMovement
+}
+
+const isReady = (it: ProposalItem) => it.status === 'ok' && !!it.product
+const isNew = (it: ProposalItem) => it.status === 'nuevo' && !!it.newProduct
+const TYPE_ORDER = { ENTRADA: 0, VENTA: 1, SALIDA: 2 } as const
+
+function packKey(it: ProposalItem) {
+  return `${it.product?.id ?? ''}|${packageWord(it.packageSaid ?? '')}`
+}
+
+function needsPack(s: ChatState, it: ProposalItem) {
+  if (!it.packageSaid || !isReady(it) || s.packSkip[packKey(it)]) return false
+  return presentationOf(it.product!, it.presentationId).factor === 1
+}
+
+function newPriceOf(s: ChatState, it: ProposalItem) {
+  return it.unitPrice ?? s.price[`n|${norm(it.newProduct?.name ?? it.said)}`] ?? null
+}
+
+/** Lo que de verdad se guarda: si dijo "cajas" y cuánto trae cada una, se pasa a la unidad base */
+function effective(s: ChatState, it: ProposalItem) {
+  const product = it.product!
+  const x = needsPack(s, it) ? (s.packSize[packKey(it)] ?? null) : null
+  if (x !== null) {
+    const base = basePresentation(product)
+    return {
+      qty: it.qty * x,
+      presentationId: base?.id ?? null,
+      factor: 1,
+      unitName: product.unit,
+      unitCost: it.unitCost !== null ? it.unitCost / x : null,
+      unitPrice: it.unitPrice !== null ? it.unitPrice / x : null,
+      listPrice: base?.price ?? product.basePrice,
+    }
+  }
+  const pres = presentationOf(product, it.presentationId)
+  return {
+    qty: it.qty,
+    presentationId: it.presentationId,
+    factor: pres.factor,
+    unitName: pres.name,
+    unitCost: it.unitCost,
+    unitPrice: it.unitPrice,
+    listPrice: pres.price,
+  }
+}
+
+function entries(p: Proposal): Entry[] {
+  return p.movements.flatMap((m) => m.items.map((it) => ({ it, m })))
+}
+
+function newProductPrice(s: ChatState, n: Proposal['newProducts'][number]) {
+  return n.price ?? s.price[`n|${norm(n.name)}`] ?? null
+}
+
+function hasContent(p: Proposal) {
+  return (
+    p.movements.some((m) => m.items.length > 0) ||
+    p.priceChanges.length + p.newPresentations.length + p.counts.length + p.newProducts.length + p.deactivations.length + p.notes.length >
+      0
+  )
+}
+
+// ── Recordar lo elegido cuando la IA rehace la propuesta ────────────────────
+
+export function applyMemory(s: ChatState, p: Proposal): Proposal {
+  const chosenIds = new Set(Object.values(s.chosen).filter((v) => v !== 'nuevo'))
+  const pick = (said: string, candidates: CatalogProduct[]) => {
+    const mem = s.chosen[norm(said)]
+    if (mem && mem !== 'nuevo') {
+      const hit = candidates.find((c) => c.id === mem)
+      if (hit) return hit
+    }
+    const hits = candidates.filter((c) => chosenIds.has(c.id))
+    return hits.length === 1 ? hits[0] : null
+  }
+  const movements = p.movements.map((m) => ({
+    ...m,
+    reason: m.type === 'SALIDA' ? m.reason || s.reason.SALIDA || null : m.reason,
+    items: m.items.map((it): ProposalItem => {
+      if (it.status !== 'elegir') return it
+      const hit = pick(it.said, it.candidates)
+      if (!hit) return it
+      return { ...it, product: hit, status: 'ok', candidates: [], ask: null, presentationId: defaultPresentation(hit)?.id ?? null }
+    }),
+  }))
+  const resolved = new Map(movements.flatMap((m) => m.items).map((it) => [it.key, it]))
+  const priceChanges = p.priceChanges.map((c) => {
+    if (c.product) return c
+    const linked = c.linkedItemKey ? resolved.get(c.linkedItemKey) : undefined
+    if (linked && linked.status === 'ok' && linked.product) return resolvePriceChange(c, linked.product)
+    const hit = pick(c.said, c.candidates)
+    return hit ? resolvePriceChange(c, hit) : c
+  })
+  return { ...p, movements, priceChanges }
+}
+
+/** Quita lo que la persona no puede guardar con su rol, y avisa */
+function dropForbidden(p: Proposal, isAdmin: boolean): { proposal: Proposal; warnings: string[] } {
+  const warnings: string[] = []
+  const movements = p.movements
+    .map((m) => {
+      if (m.type !== 'SALIDA') return m
+      if (!isAdmin && m.items.length) {
+        warnings.push('Las salidas sin venta solo las registra un administrador; esa parte no se guardará.')
+        return { ...m, items: [] }
+      }
+      const kept = m.items.filter((it) => !isNew(it))
+      if (kept.length < m.items.length) warnings.push('Una salida solo puede ser de productos que ya existen; dejé fuera los nuevos.')
+      return { ...m, items: kept }
+    })
+    .filter((m) => m.items.length > 0)
+  return { proposal: { ...p, movements }, warnings }
+}
+
+// ── Qué falta y cómo se muestra ─────────────────────────────────────────────
+
+export interface Evaluation {
+  /** listo para guardar */
+  ready: boolean
+  /** hay algo que guardar (aunque falten datos) */
+  hasContent: boolean
+  /** texto del resumen de lo que entendió */
+  summary: string
+  /** lo que se pregunta ahora (o null si está listo) */
+  question: string | null
+  buttons: ChatButton[][]
+  awaiting: Awaiting
+}
+
+const CANCEL: ChatButton = { label: '❌ Cancelar', data: 'x' }
+
+function stockAfter(s: ChatState, p: Proposal) {
+  const running = new Map<string, number>()
+  const after = new Map<string, number>()
+  const ordered = [...p.movements].sort((x, y) => TYPE_ORDER[x.type] - TYPE_ORDER[y.type])
+  for (const m of ordered) {
+    for (const it of m.items) {
+      if (!isReady(it)) continue
+      const e = effective(s, it)
+      const before = running.get(it.product!.id) ?? it.product!.stock
+      const base = e.qty * e.factor
+      const value = before + (m.type === 'ENTRADA' ? base : -base)
+      running.set(it.product!.id, value)
+      after.set(it.key, value)
+    }
+  }
+  return after
+}
+
+const TITLE = { ENTRADA: '📥 Llegó mercadería', VENTA: '🧾 Venta', SALIDA: '📤 Salida sin venta' } as const
+
+export function summaryText(s: ChatState, p: Proposal): string {
+  const L: string[] = []
+  const after = stockAfter(s, p)
+  for (const m of p.movements) {
+    const lines: string[] = []
+    let total = 0
+    for (const it of m.items) {
+      if (it.status === 'elegir') {
+        lines.push(`• ${fmtQty(it.qty)} de “${cut(it.said, 50)}” (falta elegir cuál)`)
+      } else if (it.status === 'no_encontrado') {
+        lines.push(`• “${cut(it.said, 50)}” (no está en el catálogo)`)
+      } else if (isNew(it)) {
+        const price = newPriceOf(s, it)
+        lines.push(
+          `• ${fmtQty(it.qty)} ${it.newProduct!.unit.toLowerCase()} de ${it.newProduct!.name} (producto nuevo${price !== null ? `, se vende a ${money(price)}` : ''})`
+        )
+        if (m.type === 'VENTA' && price !== null) total += price * it.qty
+      } else if (it.product) {
+        const e = effective(s, it)
+        let line = `• ${fmtQty(e.qty)} ${e.unitName.toLowerCase()} de ${it.product.name}`
+        if (m.type === 'ENTRADA' && e.unitCost !== null) line += ` · costo ${money(e.unitCost)} c/u`
+        if (m.type === 'VENTA') {
+          const unit = e.unitPrice ?? e.listPrice
+          line += ` × ${money(unit)} = ${money(unit * e.qty)}`
+          total += unit * e.qty
+        }
+        const st = after.get(it.key)
+        if (st !== undefined) line += ` (quedan ${fmtQty(round3(st))})`
+        lines.push(line)
+      }
+    }
+    if (!lines.length) continue
+    let head: string = TITLE[m.type]
+    if (m.type === 'ENTRADA' && m.supplierName) head += ` de ${m.supplierName}`
+    if (m.type === 'VENTA') {
+      const pay = m.paidWithYape ? 'Yape' : m.paymentMethod === 'EFECTIVO' ? 'efectivo' : m.paymentMethod.toLowerCase()
+      head += ` (${pay}${m.customerName ? `, ${m.customerName}` : ''})`
+    }
+    if (m.type === 'SALIDA' && m.reason) head += ` (${m.reason})`
+    L.push(head, ...lines)
+    if (m.type === 'VENTA' && total > 0) L.push(`Total: ${money(total)}`)
+    L.push('')
+  }
+  for (const c of p.priceChanges) {
+    if (c.product) L.push(`💲 Precio de ${c.product.name} (${c.targetName.toLowerCase()}): ${money(c.oldPrice)} → ${money(c.newPrice)}`)
+    else L.push(`💲 Cambio de precio de “${cut(c.said, 50)}” (falta elegir cuál)`)
+  }
+  for (const r of p.newPresentations)
+    L.push(`📦 Nueva forma de venta de ${r.product.name}: ${r.name}, trae ${fmtQty(r.factor)} ${r.product.unit.toLowerCase()}${r.price !== null ? `, a ${money(r.price)}` : ''}`)
+  for (const c of p.counts) {
+    const pres = presentationOf(c.product, c.presentationId)
+    L.push(`🔢 Conteo de ${c.product.name}: hay ${fmtQty(c.qty)} ${pres.name.toLowerCase()} (antes ${fmtQty(c.product.stock)})`)
+  }
+  for (const n of p.newProducts) {
+    const price = newProductPrice(s, n)
+    L.push(`🆕 Producto nuevo: ${n.name} (${n.unit.toLowerCase()}${price !== null ? `, ${money(price)}` : ''})`)
+  }
+  for (const d of p.deactivations) L.push(`🗑️ Quitar del catálogo: ${d.product.name}`)
+  for (const n of p.notes) L.push(`📝 Anoto para revisar: ${cut(n.text, 160)}`)
+  return L.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+function lookupText(p: Proposal): string {
+  const L: string[] = []
+  for (const l of p.lookups) {
+    if (!l.products.length) {
+      L.push(`🔎 “${l.query}”: no lo encontré en el catálogo.`)
+      continue
+    }
+    L.push(`🔎 ${l.query}:`)
+    for (const prod of l.products.slice(0, 6)) {
+      const extra = prod.presentations
+        .filter((x) => x.factor !== 1)
+        .slice(0, 2)
+        .map((x) => `${x.name.toLowerCase()} ${money(x.price)}`)
+      L.push(
+        `• ${prod.name}: ${money(prod.basePrice)} por ${prod.unit.toLowerCase()}${extra.length ? ` (${extra.join(', ')})` : ''} · hay ${fmtQty(prod.stock)}`
+      )
+    }
+  }
+  return L.join('\n')
+}
+
+export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
+  const p = s.proposal
+  const none: Evaluation = { ready: false, hasContent: false, summary: '', question: null, buttons: [], awaiting: null }
+  if (!p || !hasContent(p)) return none
+  const summary = summaryText(s, p)
+  const ask = (question: string, buttons: ChatButton[][], awaiting: Awaiting = null): Evaluation => ({
+    ready: false,
+    hasContent: true,
+    summary,
+    question,
+    buttons: [...buttons, [CANCEL]],
+    awaiting,
+  })
+  const all = entries(p)
+
+  // 1. Elegir entre parecidos
+  const pick = all.find((e) => e.it.status === 'elegir')
+  if (pick) {
+    const it = pick.it
+    const rows = it.candidates.slice(0, 8).map((c, i) => [
+      { label: cut(`${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`, 60), data: `c:${it.key}:${i}` },
+    ])
+    rows.push([{ label: 'Ninguno de estos', data: `z:${it.key}` }])
+    return ask(it.ask || `¿Cuál es “${cut(it.said, 60)}”?`, rows)
+  }
+  const pc = p.priceChanges.find((c) => !c.product)
+  if (pc) {
+    const rows = pc.candidates.slice(0, 8).map((c, i) => [{ label: cut(c.name, 60), data: `q:${pc.key}:${i}` }])
+    return ask(`¿A cuál le cambio el precio? (“${cut(pc.said, 60)}”)`, rows)
+  }
+  // 2. No encontrado
+  const missing = all.find((e) => e.it.status === 'no_encontrado')
+  if (missing) {
+    return ask(
+      `No encontré “${cut(missing.it.said, 60)}” en el catálogo. Escríbeme cómo se llama, o si es un producto nuevo dímelo con su precio de venta.`,
+      [[{ label: 'Seguir sin eso', data: `s:${missing.it.key}` }]]
+    )
+  }
+  // 3. Cuánto trae el empaque
+  const pack = all.find((e) => needsPack(s, e.it) && s.packSize[packKey(e.it)] === undefined)
+  if (pack) {
+    const it = pack.it
+    const unit = it.product!.unit.toLowerCase()
+    const word = packageWord(it.packageSaid!)
+    return ask(
+      `Dijiste “${it.packageSaid}” de ${it.product!.name}. ¿Cuántos ${unit} trae cada ${word}? Escribe solo el número.`,
+      [[{ label: `Ya está contado en ${unit}`, data: `k:${it.key}` }]],
+      { kind: 'pack', key: it.key }
+    )
+  }
+  // 4. Precio de productos nuevos
+  const noPrice = all.find((e) => isNew(e.it) && newPriceOf(s, e.it) === null)
+  if (noPrice) {
+    const np = noPrice.it.newProduct!
+    return ask(`¿A cuánto se vende ${np.name} (por ${np.unit.toLowerCase()})? Escribe solo el precio.`, [], {
+      kind: 'price',
+      key: noPrice.it.key,
+    })
+  }
+  const npNoPrice = p.newProducts.find((n) => newProductPrice(s, n) === null)
+  if (npNoPrice) {
+    return ask(`¿A cuánto se vende ${npNoPrice.name} (por ${npNoPrice.unit.toLowerCase()})? Escribe solo el precio.`, [], {
+      kind: 'price',
+      key: npNoPrice.key,
+    })
+  }
+  const similar = p.newProducts.find((n) => n.similar.length > 0 && !s.newOk[norm(n.name)])
+  if (similar) {
+    return ask(
+      `Ya hay productos parecidos a “${similar.name}”: ${similar.similar
+        .slice(0, 4)
+        .map((x) => x.name)
+        .join(', ')}. ¿Lo creo como uno nuevo?`,
+      [[{ label: 'Sí, es otro producto', data: `o:${similar.key}` }]]
+    )
+  }
+  // 5. Motivo de la salida
+  const noReason = p.movements.find((m) => m.type === 'SALIDA' && m.items.length > 0 && !m.reason?.trim())
+  if (noReason) {
+    return ask('¿Por qué salió? Por ejemplo: se rompió, se usó en la tienda, se regaló.', [], { kind: 'reason', key: noReason.key })
+  }
+  // 6. Stock que no alcanza
+  const after = stockAfter(s, p)
+  const short = all.find((e) => e.m.type !== 'ENTRADA' && isReady(e.it) && (after.get(e.it.key) ?? 0) < -1e-9)
+  if (short) {
+    return ask(
+      `No alcanza el stock de ${short.it.product!.name}: hay ${fmtQty(short.it.product!.stock)} ${short.it.product!.unit.toLowerCase()}. Corrige la cantidad, o dime primero lo que llegó.`,
+      []
+    )
+  }
+  // 7. Quitar un producto que se usa en el mismo mensaje
+  const used = new Set<string>([
+    ...all.filter((e) => isReady(e.it)).map((e) => e.it.product!.id),
+    ...p.priceChanges.filter((c) => c.product).map((c) => c.product!.id),
+    ...p.newPresentations.map((r) => r.product.id),
+    ...p.counts.map((c) => c.product.id),
+  ])
+  const clash = p.deactivations.find((d) => used.has(d.product.id))
+  if (clash) {
+    return ask(`No puedo quitar ${clash.product.name} y usarlo en el mismo mensaje. Dime cuál de las dos cosas quieres.`, [])
+  }
+  void isAdmin
+  return {
+    ready: true,
+    hasContent: true,
+    summary,
+    question: null,
+    buttons: [[{ label: '✅ Guardar', data: 'g' }, CANCEL]],
+    awaiting: null,
+  }
+}
+
+/** El mensaje que se manda después de cada paso */
+export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []): ChatReply {
+  const p = s.proposal
+  const ev = evaluate(s, isAdmin)
+  s.awaiting = ev.awaiting
+  const parts: string[] = []
+  if (warnings.length) parts.push(warnings.map((w) => `⚠️ ${w}`).join('\n'))
+  const looks = p ? lookupText(p) : ''
+  if (looks) parts.push(looks)
+  if (!ev.hasContent) {
+    const q = p?.question
+    if (q) parts.push(q)
+    else if (!looks) parts.push('No entendí qué registrar. Cuéntame qué llegó, qué se vendió o qué precio cambia.')
+    return { text: parts.join('\n\n') }
+  }
+  parts.push(ev.summary)
+  if (ev.ready) {
+    if (p?.question) parts.push(p.question)
+    parts.push('¿Lo guardo? Toca Guardar o responde “sí”. Si algo está mal, dímelo y lo corrijo.')
+  } else if (ev.question) {
+    parts.push(ev.question)
+  }
+  return { text: parts.join('\n\n'), buttons: ev.buttons }
+}
+
+/** Resumen para la IA: así está la propuesta con lo ya elegido */
+export function describeState(s: ChatState): string {
+  const p = s.proposal
+  if (!p) return ''
+  return `Así está la propuesta ahora, con lo que la persona ya eligió o corrigió. Devuelve el resultado completo actualizado y respeta lo elegido:\n${summaryText(s, p)}${p.question ? `\nPregunta que hice: ${p.question}` : ''}`.slice(
+    0,
+    2900
+  )
+}
+
+/** Pone una propuesta nueva de la IA en el estado */
+export function loadProposal(s: ChatState, raw: Proposal, isAdmin: boolean): string[] {
+  const { proposal, warnings } = dropForbidden(applyMemory(s, raw), isAdmin)
+  s.proposal = proposal
+  return warnings
+}
+
+/** Agrega lo que escribió a la conversación para la IA */
+export function historyForAi(s: ChatState): ChatTurn[] {
+  const h = [...s.history]
+  if (s.proposal) h.push({ role: 'assistant', content: describeState(s) })
+  return h.slice(-12)
+}
+
+export function rememberUserText(s: ChatState, text: string) {
+  s.userTexts.push(text.slice(0, 1000))
+  s.history.push({ role: 'user', content: text.slice(0, 3000) })
+  if (s.history.length > 12) s.history = s.history.slice(-12)
+}
+
+// ── Respuestas sin IA (botones y números sueltos) ───────────────────────────
+
+/** Responde la pregunta pendiente con un número o un texto. Devuelve true si la usó. */
+export function answerAwaiting(s: ChatState, text: string): boolean {
+  const a = s.awaiting
+  const p = s.proposal
+  if (!a || !p) return false
+  if (a.kind === 'reason') {
+    const reason = text.trim().slice(0, 200)
+    if (reason.length < 2 || isYes(reason) || isNo(reason)) return false
+    p.movements = p.movements.map((m) => (m.key === a.key ? { ...m, reason } : m))
+    s.reason.SALIDA = reason
+    return true
+  }
+  const n = parseNumberAnswer(text)
+  if (n === null) return false
+  if (a.kind === 'pack') {
+    const it = entries(p).find((e) => e.it.key === a.key)?.it
+    if (!it || !it.product) return false
+    s.packSize[packKey(it)] = n
+    return true
+  }
+  // price
+  const item = entries(p).find((e) => e.it.key === a.key)?.it
+  if (item?.newProduct) {
+    s.price[`n|${norm(item.newProduct.name)}`] = n
+    return true
+  }
+  const np = p.newProducts.find((x) => x.key === a.key)
+  if (np) {
+    s.price[`n|${norm(np.name)}`] = n
+    return true
+  }
+  return false
+}
+
+/** Aplica un botón. Devuelve false si el botón ya no corresponde a lo que está en pantalla. */
+export function applyButton(s: ChatState, data: string): boolean {
+  const p = s.proposal
+  if (!p) return false
+  const [kind, key, idxText] = data.split(':')
+  const findItem = () => entries(p).find((e) => e.it.key === key)?.it
+  const replaceItem = (next: ProposalItem) => {
+    p.movements = p.movements.map((m) => ({ ...m, items: m.items.map((it) => (it.key === next.key ? next : it)) }))
+  }
+  switch (kind) {
+    case 'c': {
+      const it = findItem()
+      const product = it?.candidates[Number(idxText)]
+      if (!it || it.status !== 'elegir' || !product) return false
+      s.chosen[norm(it.said)] = product.id
+      replaceItem({ ...it, product, status: 'ok', candidates: [], ask: null, presentationId: defaultPresentation(product)?.id ?? null })
+      p.priceChanges = p.priceChanges.map((c) => (!c.product && c.linkedItemKey === it.key ? resolvePriceChange(c, product) : c))
+      return true
+    }
+    case 'z': {
+      const it = findItem()
+      if (!it || it.status !== 'elegir') return false
+      replaceItem({ ...it, status: 'no_encontrado', candidates: [], ask: null })
+      return true
+    }
+    case 'q': {
+      const c = p.priceChanges.find((x) => x.key === key)
+      const product = c?.candidates[Number(idxText)]
+      if (!c || c.product || !product) return false
+      s.chosen[norm(c.said)] = product.id
+      p.priceChanges = p.priceChanges.map((x) => (x.key === key ? resolvePriceChange(x, product) : x))
+      return true
+    }
+    case 's': {
+      const it = findItem()
+      if (!it) return false
+      p.movements = p.movements
+        .map((m) => ({ ...m, items: m.items.filter((x) => x.key !== key) }))
+        .filter((m) => m.items.length > 0)
+      return true
+    }
+    case 'k': {
+      const it = findItem()
+      if (!it || !it.product) return false
+      s.packSkip[packKey(it)] = true
+      return true
+    }
+    case 'o': {
+      const n = p.newProducts.find((x) => x.key === key)
+      if (!n) return false
+      s.newOk[norm(n.name)] = true
+      return true
+    }
+    default:
+      return false
+  }
+}
+
+// ── Lo que se manda a guardar ───────────────────────────────────────────────
+
+export function buildPayload(s: ChatState): ConfirmInput {
+  const p = s.proposal!
+  const item = (it: ProposalItem, type: ProposalMovement['type']) => {
+    if (isNew(it)) {
+      return {
+        productId: null,
+        newProduct: { name: it.newProduct!.name.trim(), unit: it.newProduct!.unit as AssistantUnit, price: newPriceOf(s, it)! },
+        presentationId: null,
+        qty: round3(it.qty),
+        unitCost: type === 'ENTRADA' ? it.unitCost : null,
+        unitPrice: null,
+      }
+    }
+    const e = effective(s, it)
+    const typed = type === 'VENTA' ? e.unitPrice : null
+    return {
+      productId: it.product!.id,
+      presentationId: e.presentationId,
+      qty: round3(e.qty),
+      unitCost: type === 'ENTRADA' && e.unitCost !== null ? round3(e.unitCost) : null,
+      unitPrice: typed !== null && Math.abs(typed - e.listPrice) >= 0.005 ? round2(typed) : null,
+    }
+  }
+  return {
+    rawText: s.userTexts.join(' / ').slice(-2000),
+    movements: p.movements
+      .map((m) => ({
+        type: m.type,
+        items: m.items.filter((it) => isReady(it) || isNew(it)).map((it) => item(it, m.type)),
+        paymentMethod: m.paymentMethod,
+        paidWithYape: m.paidWithYape,
+        customerName: m.type === 'VENTA' ? m.customerName : null,
+        supplierName: m.type === 'ENTRADA' ? m.supplierName : null,
+        reason: m.type === 'SALIDA' ? m.reason : null,
+      }))
+      .filter((m) => m.items.length > 0),
+    priceChanges: p.priceChanges
+      .filter((c) => c.product)
+      .map((c) => ({ productId: c.product!.id, presentationId: c.presentationId, newPrice: c.newPrice, said: c.said })),
+    newPresentations: p.newPresentations.map((r) => ({
+      productId: r.product.id,
+      name: r.name,
+      unit: r.unit,
+      factor: r.factor,
+      price: r.price,
+    })),
+    counts: p.counts.map((c) => ({ productId: c.product.id, presentationId: c.presentationId, qty: c.qty })),
+    newProducts: p.newProducts.map((n) => ({ name: n.name.trim(), unit: n.unit, price: newProductPrice(s, n)! })),
+    deactivations: p.deactivations.map((d) => ({ productId: d.product.id })),
+    notes: p.notes.map((n) => ({ text: n.text, productId: n.productId })),
+  }
+}
+
+/** Texto de lo que se guardó */
+export function savedText(body: {
+  movements?: Array<{ type: 'ENTRADA' | 'VENTA' | 'SALIDA'; number: string; total?: number }>
+  lines?: Array<{ name: string; text: string }>
+  notes?: number
+  error?: string
+}): string {
+  const L: string[] = []
+  const label = { ENTRADA: 'Entrada', VENTA: 'Venta', SALIDA: 'Salida' } as const
+  const heads = (body.movements ?? []).map(
+    (m) => `${label[m.type]} ${m.number}${m.total !== undefined ? ` (${money(m.total)})` : ''}`
+  )
+  L.push(heads.length ? `✅ Guardado: ${heads.join(', ')}` : '✅ Guardado')
+  for (const l of (body.lines ?? []).slice(0, 25)) L.push(`• ${l.name}: ${l.text}`)
+  if (body.notes) L.push(`📝 Anoté ${body.notes} ${body.notes === 1 ? 'observación' : 'observaciones'} para revisar.`)
+  if (body.error) L.push(`⚠️ ${body.error}`)
+  return L.join('\n')
+}

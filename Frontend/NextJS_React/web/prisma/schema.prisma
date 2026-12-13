@@ -75,6 +75,8 @@ model User {
   stockEntries       StockEntry[] @relation("StockEntryUser")
   voidedStockEntries StockEntry[] @relation("StockEntryVoidedBy")
   assistantNotes     AssistantNote[]
+  chatContacts       ChatContact[]
+  chatLinkCodes      ChatLinkCode[]
 
   @@map("users")
 }
@@ -303,4 +305,54 @@ model AssistantNote {
   @@index([status])
   @@index([createdAt])
   @@map("assistant_notes")
+}
+
+// ── Asistente por chat (Telegram y, más adelante, WhatsApp) ─────────────────
+// Cada chat conectado pertenece a un usuario de la tienda: lo que guarda el
+// asistente queda a su nombre y con sus permisos.
+model ChatContact {
+  id          String   @id @default(cuid())
+  /// TELEGRAM | WHATSAPP
+  channel     String
+  /// Telegram: id del chat privado. WhatsApp: número en formato internacional.
+  externalId  String
+  displayName String?
+  userId      String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  lastSeenAt  DateTime?
+
+  user  User       @relation(fields: [userId], references: [id])
+  draft ChatDraft?
+
+  @@unique([channel, externalId])
+  @@index([userId])
+  @@map("chat_contacts")
+}
+
+/// Lo que el asistente está por guardar en un chat (uno por chat). Vence solo.
+model ChatDraft {
+  contactId String   @id
+  state     Json
+  expiresAt DateTime
+  updatedAt DateTime @updatedAt
+
+  contact ChatContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@map("chat_drafts")
+}
+
+/// Código de un solo uso para conectar un chat con un usuario (enlace desde la web).
+model ChatLinkCode {
+  code      String    @id
+  userId    String
+  channel   String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("chat_link_codes")
 }
