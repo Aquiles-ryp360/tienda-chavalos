@@ -1,12 +1,12 @@
 import jsPDF from 'jspdf'
 import autoTable, { type CellInput, type Table } from 'jspdf-autotable'
 import { formatMoneyPEN } from './format-money'
-import { BUSINESS_INFO, BUSINESS_PHONES_TEXT } from './business-info'
+import { BUSINESS_INFO, BUSINESS_PHONES_TEXT, RECEIPT_DISCLAIMER, RECEIPT_TITLE } from './business-info'
 
 /**
  * Datos de la venta para generar PDF
  */
-interface SaleData {
+export interface SaleData {
   saleNumber: string
   createdAt: Date
   customerName?: string | null
@@ -43,8 +43,20 @@ interface SaleData {
 /**
  * Opciones para generar el PDF
  */
+export type PdfFormat = 'A4' | 'TICKET'
+
 interface PDFOptions {
-  format?: 'A4' | 'TICKET'
+  format?: PdfFormat
+}
+
+/** Nombre del archivo de la boleta (pantalla Ventas y bot) */
+export function receiptFileName(saleNumber: string, format: PdfFormat = 'A4'): string {
+  return `Boleta_${saleNumber}${format === 'TICKET' ? '_ticket' : ''}.pdf`
+}
+
+/** La boleta como bytes, para mandarla por chat (en el servidor) */
+export function salePdfBytes(sale: SaleData, format: PdfFormat = 'A4'): Uint8Array {
+  return new Uint8Array(generateSalePDF(sale, { format }).output('arraybuffer'))
 }
 
 interface AutoTableDocument extends jsPDF {
@@ -72,7 +84,9 @@ function txt(v: string | null | undefined, fallback = 'S/N'): string {
 
 function formatDateTime(d: Date): string {
   try {
+    // Siempre hora de Lima: el PDF también se arma en el servidor (que está en UTC)
     return new Date(d).toLocaleString('es-PE', {
+      timeZone: 'America/Lima',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -114,7 +128,7 @@ function getLastAutoTableFinalY(doc: jsPDF): number {
 }
 
 /**
- * Genera un PDF de Nota de Venta estilo ferretería
+ * Genera el PDF de la boleta de venta (documento interno de la ferretería)
  * NO es boleta electrónica, NO tiene elementos SUNAT
  */
 export function generateSalePDF(sale: SaleData, options?: PDFOptions): jsPDF {
@@ -155,7 +169,7 @@ function generateA4PDF(sale: SaleData): jsPDF {
 
   doc.setFontSize(16)
   doc.setFont('helvetica', 'bold')
-  doc.text('NOTA DE PRE-VENTA', pageWidth / 2, yPos, { align: 'center' })
+  doc.text(RECEIPT_TITLE, pageWidth / 2, yPos, { align: 'center' })
   yPos += 5
 
   doc.setFontSize(8)
@@ -411,7 +425,7 @@ function generateA4PDF(sale: SaleData): jsPDF {
 
   doc.setFontSize(8)
   doc.setFont('helvetica', 'normal')
-  doc.text('Documento interno / Nota de venta (no electrónica)', pageWidth / 2, footerY + 5, {
+  doc.text(RECEIPT_DISCLAIMER, pageWidth / 2, footerY + 5, {
     align: 'center',
   })
 
@@ -464,10 +478,10 @@ function generateTicketPDF(sale: SaleData): jsPDF {
   doc.line(margin, yPos, pageWidth - margin, yPos)
   yPos += 4
 
-  // ==================== NOTA DE VENTA ====================
+  // ==================== BOLETA DE VENTA ====================
   doc.setFontSize(11)
   doc.setFont('helvetica', 'bold')
-  doc.text('NOTA DE VENTA', pageWidth / 2, yPos, { align: 'center' })
+  doc.text(RECEIPT_TITLE, pageWidth / 2, yPos, { align: 'center' })
   yPos += 5
 
   doc.setFontSize(8)
@@ -479,8 +493,14 @@ function generateTicketPDF(sale: SaleData): jsPDF {
   doc.text(`Fecha: ${txt(dateStr)}`, margin, yPos)
   yPos += 4
 
-  if (sale.customerName) {
-    const cLines = doc.splitTextToSize(`Cliente: ${txt(sale.customerName)}`, pageWidth - 2 * margin)
+  const ticketLines = [
+    sale.customerName ? `Cliente: ${txt(sale.customerName)}` : null,
+    sale.customerDocNumber ? `${txt(sale.customerDocType, 'Doc.')}: ${txt(sale.customerDocNumber)}` : null,
+    sale.institutionName ? `Institución: ${txt(sale.institutionName)}` : null,
+  ]
+  for (const line of ticketLines) {
+    if (!line) continue
+    const cLines = doc.splitTextToSize(line, pageWidth - 2 * margin)
     doc.text(cLines, margin, yPos)
     yPos += cLines.length * 3
   }
@@ -557,7 +577,7 @@ function generateTicketPDF(sale: SaleData): jsPDF {
   doc.text('¡Gracias por su compra!', pageWidth / 2, yPos, { align: 'center' })
   yPos += 3
   doc.setFont('helvetica', 'normal')
-  doc.text('Documento interno', pageWidth / 2, yPos, { align: 'center' })
+  doc.text(doc.splitTextToSize(RECEIPT_DISCLAIMER, pageWidth - 2 * margin), pageWidth / 2, yPos, { align: 'center' })
 
   return doc
 }

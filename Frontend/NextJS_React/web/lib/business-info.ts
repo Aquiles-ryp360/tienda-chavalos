@@ -1,4 +1,4 @@
-// Datos de la tienda que aparecen en las notas de venta (pantalla y PDF).
+// Datos de la tienda que aparecen en las boletas de venta (pantalla, PDF y bot).
 // Cambiar aquí para que se actualicen en todos los formatos a la vez.
 export const BUSINESS_INFO = {
   name: 'FERRETERÍA CHAVALOS',
@@ -7,3 +7,7 @@ export const BUSINESS_INFO = {
 } as const
 
 export const BUSINESS_PHONES_TEXT = BUSINESS_INFO.phones.join(' / ')
+
+/** Título y aviso de la boleta: los mismos en pantalla, PDF y bot */
+export const RECEIPT_TITLE = 'BOLETA DE VENTA'
+export const RECEIPT_DISCLAIMER = 'Documento interno, no es comprobante electrónico SUNAT'

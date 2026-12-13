@@ -4,6 +4,8 @@ import * as entriesAPI from './entries'
 import * as salesAPI from './sales'
 import * as outflowsAPI from './stock-outflows'
 import * as actions from './assistant-actions'
+import { ReceiptAccessError, updateSaleReceipt } from './receipts'
+import { parseReceiptFields, ReceiptFieldError } from './receipt-fields'
 
 /**
  * Guardar lo que el asistente propuso, una vez que la persona dijo "sí".
@@ -48,6 +50,8 @@ const MovementSchema = z.object({
   customerName: z.string().trim().max(100).nullable().optional(),
   supplierName: z.string().trim().max(120).nullable().optional(),
   reason: z.string().trim().max(200).nullable().optional(),
+  /** VENTA: datos de la boleta; se validan con parseReceiptFields */
+  receipt: z.record(z.string(), z.unknown()).nullable().optional(),
 })
 type Movement = z.infer<typeof MovementSchema>
 
@@ -90,6 +94,11 @@ export const ConfirmSchema = z.object({
     .max(10)
     .default([]),
   deactivations: z.array(z.object({ productId: Id })).max(10).default([]),
+  /** Datos del cliente para ventas ya hechas (nunca cambia los productos) */
+  receiptEdits: z
+    .array(z.object({ saleId: Id, fields: z.record(z.string(), z.unknown()) }))
+    .max(3)
+    .default([]),
 })
 
 export type ConfirmInput = z.input<typeof ConfirmSchema>
@@ -101,7 +110,9 @@ export interface SaveUser {
 }
 
 export interface SaveResultBody {
-  movements?: Array<{ type: 'ENTRADA' | 'VENTA' | 'SALIDA'; number: string; total?: number }>
+  movements?: Array<{ type: 'ENTRADA' | 'VENTA' | 'SALIDA'; number: string; total?: number; id?: string }>
+  /** Ventas a las que se les pusieron datos de boleta */
+  receipts?: Array<{ id: string; number: string }>
   lines?: Array<{ name: string; text: string }>
   notes?: number
   error?: string
@@ -117,7 +128,7 @@ export interface SaveResult {
 }
 
 type Line = { name: string; text: string }
-type Saved = { type: MovementType; number: string; total?: number }
+type Saved = { type: MovementType; number: string; total?: number; id?: string }
 
 const ORDER: Record<MovementType, number> = { ENTRADA: 0, VENTA: 1, SALIDA: 2 }
 const LABEL: Record<MovementType, string> = { ENTRADA: 'la entrada', VENTA: 'la venta', SALIDA: 'la salida' }
@@ -165,7 +176,8 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       !data.counts.length &&
       !data.notes.length &&
       !data.newProducts.length &&
-      !data.deactivations.length
+      !data.deactivations.length &&
+      !data.receiptEdits.length
     ) {
       return { status: 400, body: { error: 'No hay nada para guardar.' } }
     }
@@ -200,13 +212,16 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       return { status: 400, body: { error: 'No puedes quitar un producto que estás usando en el mismo mensaje.' } }
     }
 
+    // Datos de boleta: se revisan antes de guardar nada
+    const saleReceipts = movements.map((m) => (m.type === 'VENTA' && m.receipt ? parseReceiptFields(m.receipt) : undefined))
+
     const lines: Line[] = []
     const autoNotes: Array<{ text: string; productId: string | null }> = []
     const saved: Saved[] = []
     let touchedProducts = false
     let touchedSales = false
 
-    async function saveMovement(m: Movement) {
+    async function saveMovement(m: Movement, index: number) {
       // Productos nuevos de este movimiento
       const items: Array<{
         productId: string
@@ -279,6 +294,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
           userId: user.id,
           userRole: user.role,
           customerName: m.customerName || undefined,
+          receipt: saleReceipts[index],
           paymentMethod: m.paymentMethod ?? 'EFECTIVO',
           observations: m.paidWithYape ? 'Pagó con Yape (registrada con el asistente)' : 'Registrada con el asistente',
           items: items.map((i) => ({
@@ -290,7 +306,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
               : {}),
           })),
         })
-        saved.push({ type: 'VENTA', number: sale.saleNumber, total: Number(sale.total) })
+        saved.push({ type: 'VENTA', number: sale.saleNumber, total: Number(sale.total), id: sale.id })
         touchedProducts = true
         touchedSales = true
         for (const it of sale.items) {
@@ -316,7 +332,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
     // 1. Entradas, ventas y salidas, en ese orden (lo que llegó ya suma para vender)
     for (let i = 0; i < movements.length; i++) {
       try {
-        await saveMovement(movements[i])
+        await saveMovement(movements[i], i)
       } catch (error) {
         // Nada guardado todavía: el error normal. Si ya se guardó algo, avisar qué sí y qué no.
         if (!saved.length && !touchedProducts) throw error
@@ -396,6 +412,15 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       }
     }
 
+    // 5c. Datos de boletas de ventas ya hechas
+    const receipts: Array<{ id: string; number: string }> = []
+    for (const e of data.receiptEdits) {
+      const sale = await updateSaleReceipt(e.saleId, e.fields, user, { id: true, saleNumber: true })
+      receipts.push({ id: sale.id, number: sale.saleNumber })
+      lines.push({ name: `Boleta ${sale.saleNumber}`, text: 'datos del cliente actualizados' })
+      touchedSales = true
+    }
+
     // 6. Observaciones
     const noteCount = await actions.createNotes(
       [...data.notes.map((n) => ({ text: n.text, productId: n.productId ?? null })), ...autoNotes],
@@ -403,8 +428,15 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       data.rawText
     )
 
-    return { status: 201, touchedProducts, touchedSales, body: { movements: saved, lines, notes: noteCount } }
+    return {
+      status: 201,
+      touchedProducts,
+      touchedSales,
+      body: { movements: saved, lines, notes: noteCount, ...(receipts.length ? { receipts } : {}) },
+    }
   } catch (error: unknown) {
+    if (error instanceof ReceiptFieldError) return { status: 400, body: { error: error.message } }
+    if (error instanceof ReceiptAccessError) return { status: 400, body: { error: error.message } }
     if (isInsufficientStock(error)) {
       return { status: 409, body: {
           error: `No alcanza el stock de "${error.productName}": hay ${fmt(error.available)} ${String(error.unitBase).toLowerCase()} y la venta necesita ${fmt(error.requiredBaseQty)}.`,

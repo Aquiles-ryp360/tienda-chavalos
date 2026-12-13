@@ -1,5 +1,6 @@
 import { prisma } from '@web/lib/prisma'
 import { findSiblings, findSimilar, lookupProducts, relatedIndices, wordHints } from './assistant-match'
+import { hasReceiptFields, receiptFromSaid, type ReceiptFields, type ReceiptFormat } from './receipt-fields'
 
 /**
  * Asistente por voz o texto (etapa 3).
@@ -341,6 +342,26 @@ interface AiMovement {
   cliente: string | null
   proveedor: string | null
   motivo: string | null
+  /** VENTA: pidió la boleta en PDF */
+  boleta?: boolean
+  institucion?: string | null
+  documento?: string | null
+  direccion?: string | null
+  formato?: ReceiptFormat | null
+}
+
+/** Boletas ya hechas: buscarlas o ponerles datos del cliente */
+export interface AiReceipts {
+  accion: 'BUSCAR' | 'DATOS'
+  buscar: string | null
+  fecha: string | null
+  numero: string | null
+  ultima: boolean
+  formato: ReceiptFormat | null
+  cliente: string | null
+  institucion: string | null
+  documento: string | null
+  direccion: string | null
 }
 
 export interface AiResult {
@@ -352,6 +373,8 @@ export interface AiResult {
   desactivar: AiDeactivate[]
   consultas: string[]
   observaciones: string[]
+  /** Boletas ya hechas (buscar o completar datos); null si no habla de eso */
+  boletas?: AiReceipts | null
   pregunta: string | null
   /** ACCION = algo que guardar; PREGUNTA o CHARLA = solo se responde */
   intencion: AiIntent
@@ -374,6 +397,25 @@ const unitOf = (v: unknown) => UNITS.find((u) => u === v)
 const intOr = (v: unknown) => (isInt(v) ? v : null)
 const numOr = (v: unknown) => (isNum(v) ? v : null)
 const strOr = (v: unknown) => (typeof v === 'string' ? v : null)
+const formatOr = (v: unknown): ReceiptFormat | null => (v === 'A4' || v === 'TICKET' ? v : null)
+
+function parseAiReceipts(raw: unknown): AiReceipts | null {
+  if (!isObj(raw)) return null
+  const accion = raw.accion === 'DATOS' ? 'DATOS' : raw.accion === 'BUSCAR' ? 'BUSCAR' : null
+  if (!accion) return null
+  return {
+    accion,
+    buscar: strOr(raw.buscar),
+    fecha: strOr(raw.fecha),
+    numero: typeof raw.numero === 'number' ? String(raw.numero) : strOr(raw.numero),
+    ultima: raw.ultima === true,
+    formato: formatOr(raw.formato),
+    cliente: strOr(raw.cliente),
+    institucion: strOr(raw.institucion),
+    documento: typeof raw.documento === 'number' ? String(raw.documento) : strOr(raw.documento),
+    direccion: strOr(raw.direccion),
+  }
+}
 
 /**
  * Revisa a mano un producto de un movimiento. Es tolerante: si un dato viene
@@ -435,6 +477,11 @@ export function parseAiResult(raw: unknown): AiResult | null {
       cliente: strOr(m.cliente),
       proveedor: strOr(m.proveedor),
       motivo: strOr(m.motivo),
+      boleta: m.boleta === true,
+      institucion: strOr(m.institucion),
+      documento: typeof m.documento === 'number' ? String(m.documento) : strOr(m.documento),
+      direccion: strOr(m.direccion),
+      formato: formatOr(m.formato),
     })
   }
 
@@ -493,6 +540,7 @@ export function parseAiResult(raw: unknown): AiResult | null {
     desactivar,
     consultas,
     observaciones,
+    boletas: parseAiReceipts(raw.boletas),
     pregunta: strOr(raw.pregunta),
     intencion: (['ACCION', 'PREGUNTA', 'CHARLA'] as const).find((x) => x === raw.intencion) ?? 'ACCION',
     respuesta: strOr(raw.respuesta)?.trim().slice(0, 700) || null,
@@ -522,7 +570,13 @@ Reglas:
 7. "consultas": si pregunta precios o qué hay ("¿a cuánto está el clavo?"), las palabras de lo que busca ("clavo").
 8. "observaciones" (solo en ACCION): frases cortas sobre unidades, precios o cantidades dudosas. Si todo está claro, vacío.
 9. VENTA: "metodoPago" EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE) y "cliente" si los dice. ENTRADA: "proveedor" si lo nombra. SALIDA: "motivo" corto. Si no, null.
-10. "pregunta": si falta algo importante para guardar (cuál producto, cuánto trae un empaque, el precio de venta de un producto nuevo), pregúntalo en español sencillo. Si todo está claro, null.
+10. BOLETA de una venta nueva ("hazme una boleta a nombre de Juan para la I.E. San Juan Bosco, lleva 3 bolsas de cemento"): es una VENTA con "boleta" true, "cliente" = nombre de la persona, "institucion" = colegio, municipalidad o empresa si la dice, "documento" = DNI o RUC si lo dice ("DNI 45678912"), "direccion" si la dice, "formato" TICKET solo si pide ticket (si no, null).
+11. "pregunta": si falta algo importante para guardar (cuál producto, cuánto trae un empaque, el precio de venta de un producto nuevo), pregúntalo en español sencillo. Si todo está claro, null.
+
+BOLETAS YA HECHAS (no son ventas nuevas, "movimientos" vacío):
+- Buscar o volver a mandar ("busca la boleta de Juan", "boletas de ayer", "mándame la boleta 123", "la última boleta"): intencion PREGUNTA y "boletas" con "accion" BUSCAR, "buscar" = nombre del cliente o institución, "fecha" (hoy, ayer, anteayer o AAAA-MM-DD), "numero" si lo dice, "ultima" true si pide la última.
+- Ponerle datos a una venta ya hecha ("ponle a la última venta la I.E. San Juan Bosco", "a la boleta 123 ponle DNI 45678912"): intencion ACCION y "boletas" con "accion" DATOS, "numero" o "ultima" true, y solo los datos que dijo ("cliente", "institucion", "documento", "direccion").
+Si no habla de boletas ya hechas, "boletas" null.
 
 LO PENDIENTE: si tu último mensaje empieza con "Así está la propuesta", hay algo sin guardar. Si el mensaje nuevo responde o corrige eso, o agrega algo más, devuelve TODO lo pendiente actualizado y respeta lo que ya eligió. Si solo pregunta o charla, deja todas las listas vacías: lo pendiente se conserva solo.`
 
@@ -536,12 +590,13 @@ const UNIT_LIST = UNITS.join(', ')
 
 const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas vacías si no aplica). "dicho" es SOLO el nombre del producto tal como lo dijo ("pala trupe"), nunca la frase entera. Si el nombre se parece a uno del catálogo y el precio que menciona es su precio actual, ese es el producto.
 {"intencion":"ACCION|PREGUNTA|CHARLA","respuesta":texto|null,
-"movimientos":[{"tipo":"ENTRADA|VENTA|SALIDA","items":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número,"candidatos":[#],"costoUnitario":número|null,"precioUnitario":número|null,"precioTotal":número|null,"nuevoNombre":texto|null,"nuevaUnidad":unidad|null,"empaque":texto|null}],"metodoPago":"EFECTIVO|TARJETA|TRANSFERENCIA|YAPE"|null,"cliente":texto|null,"proveedor":texto|null,"motivo":texto|null}],
+"movimientos":[{"tipo":"ENTRADA|VENTA|SALIDA","items":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número,"candidatos":[#],"costoUnitario":número|null,"precioUnitario":número|null,"precioTotal":número|null,"nuevoNombre":texto|null,"nuevaUnidad":unidad|null,"empaque":texto|null}],"metodoPago":"EFECTIVO|TARJETA|TRANSFERENCIA|YAPE"|null,"cliente":texto|null,"proveedor":texto|null,"motivo":texto|null,"boleta":bool,"institucion":texto|null,"documento":texto|null,"direccion":texto|null,"formato":"A4|TICKET"|null}],
 "conteos":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número}],
 "cambiosPrecio":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"modo":"FIJO|MONTO|PORCENTAJE","valor":número}],
 "presentacionesNuevas":[{"dicho":texto,"producto":#|null,"nombre":texto,"unidad":unidad,"cuantasBase":número,"precio":número|null}],
 "productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null}],
 "desactivar":[{"dicho":texto,"producto":#|null}],
+"boletas":{"accion":"BUSCAR|DATOS","buscar":texto|null,"fecha":texto|null,"numero":texto|null,"ultima":bool,"formato":"A4|TICKET"|null,"cliente":texto|null,"institucion":texto|null,"documento":texto|null,"direccion":texto|null}|null,
 "consultas":[texto],"observaciones":[texto],"pregunta":texto|null}
 "producto" y "candidatos" van como números enteros (sin #). Unidades: ${UNIT_LIST}.`
 
@@ -662,7 +717,7 @@ export function promptContext(text: string, catalog: CatalogProduct[], history: 
 
 /** Verbos de algo que se guarda (venta, entrada, salida, precio, catálogo) */
 const WRITE_WORDS =
-  /(vend|llego|llegaron|traj|ingres|compre|compraron|compro|descarg|rompi|perdi|vencio|regal|subele|sube |bajale|aument|rebaj|cambia|agreg|registr|quita|borra|elimin|desactiv|anota|guarda|pago con|pagaron)/
+  /(vend|llego|llegaron|traj|ingres|compre|compraron|compro|descarg|rompi|perdi|vencio|regal|subele|sube |bajale|aument|rebaj|cambia|agreg|registr|quita|borra|elimin|desactiv|anota|guarda|pago con|pagaron|hazme|ponle|llev)/
 /** Verbos de quien acaba de contar */
 const COUNT_STATEMENT = /(conte|contamos|contado|conteo)/
 /** Palabras de quien contó lo que hay */
@@ -683,7 +738,8 @@ function hasWrites(ai: AiResult) {
       ai.presentacionesNuevas.length +
       ai.conteos.length +
       ai.productosNuevos.length +
-      ai.desactivar.length >
+      ai.desactivar.length +
+      (ai.boletas?.accion === 'DATOS' ? 1 : 0) >
     0
   )
 }
@@ -710,6 +766,8 @@ export function guardWrites(ai: AiResult, text: string, hasPending: boolean): Ai
       productosNuevos: [],
       desactivar: [],
       observaciones: [],
+      // Buscar boletas es una pregunta; ponerles datos no
+      boletas: ai.boletas?.accion === 'BUSCAR' ? ai.boletas : null,
       pregunta: null,
       soloConversa: true,
       conteoQuitado: ai.conteos.length > 0,
@@ -939,6 +997,30 @@ export interface ProposalMovement {
   customerName: string | null
   supplierName: string | null
   reason: string | null
+  /** VENTA: datos de la boleta (documento, dirección, institución) */
+  receipt?: ReceiptFields | null
+  /** VENTA: mandar la boleta en PDF al guardar */
+  wantsReceipt?: boolean
+  receiptFormat?: ReceiptFormat
+}
+
+/** Buscar boletas ya hechas: no guarda nada */
+export interface ProposalReceiptSearch {
+  text: string | null
+  date: string | null
+  number: string | null
+  last: boolean
+  format: ReceiptFormat
+}
+
+/** Ponerle datos del cliente a una venta ya hecha (nunca cambia los productos) */
+export interface ProposalReceiptEdit {
+  key: string
+  target: { number: string | null; last: boolean }
+  fields: ReceiptFields
+  format: ReceiptFormat
+  /** La venta encontrada en la base (la busca quien tiene acceso a la base) */
+  sale: { id: string; saleNumber: string; total: number; customerName: string | null } | null
 }
 
 export interface Proposal {
@@ -950,6 +1032,8 @@ export interface Proposal {
   deactivations: ProposalDeactivation[]
   lookups: ProposalLookup[]
   notes: ProposalNote[]
+  receiptSearch?: ProposalReceiptSearch | null
+  receiptEdits?: ProposalReceiptEdit[]
   question: string | null
   /** Respuesta de la charla (preguntas, aclaraciones, saludos) */
   answer?: string | null
@@ -1153,6 +1237,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       customerName: m.tipo === 'VENTA' ? clean(m.cliente, 100) : null,
       supplierName: m.tipo === 'ENTRADA' ? clean(m.proveedor, 120) : null,
       reason: m.tipo === 'SALIDA' ? clean(m.motivo, 200) : null,
+      ...(m.tipo === 'VENTA' ? saleReceipt(m) : {}),
     }
   })
 
@@ -1352,6 +1437,35 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
 
   for (const o of ai.observaciones) addNote(o, null)
 
+  const b = ai.boletas
+  const receiptSearch: ProposalReceiptSearch | null =
+    b?.accion === 'BUSCAR'
+      ? {
+          text: clean(b.buscar ?? b.cliente ?? b.institucion, 80),
+          date: clean(b.fecha, 20),
+          number: clean(b.numero, 20),
+          last: b.ultima,
+          format: b.formato ?? 'A4',
+        }
+      : null
+  const editFields =
+    b?.accion === 'DATOS'
+      ? receiptFromSaid({ customerName: b.cliente, institution: b.institucion, document: b.documento, address: b.direccion })
+      : {}
+  const receiptEdits: ProposalReceiptEdit[] = hasReceiptFields(editFields)
+    ? [
+        {
+          key: 'b0',
+          target: { number: clean(b!.numero, 20), last: b!.ultima || !clean(b!.numero, 20) },
+          fields: editFields,
+          format: b!.formato ?? 'A4',
+          sale: null,
+        },
+      ]
+    : []
+  const writes =
+    movements.length + priceChanges.length + newPresentations.length + counts.length + newProducts.length + deactivations.length + receiptEdits.length
+
   let question = clean(ai.pregunta, 400)
   if (!question && serverAsks.length) {
     question =
@@ -1370,9 +1484,22 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     deactivations,
     lookups,
     notes,
+    receiptSearch,
+    receiptEdits,
     question: ai.soloConversa ? null : question,
     // La tabla ya muestra precios y stock: no repetirlos en texto
     answer: (lookups.some((l) => l.products.length) && ai.respuesta && /S\/|\d/.test(ai.respuesta) ? null : ai.respuesta) ?? (ai.conteoQuitado ? COUNT_DROPPED_TEXT : null),
-    keepPending: Boolean(ai.soloConversa),
+    keepPending: Boolean(ai.soloConversa) || (receiptSearch !== null && writes === 0),
+  }
+}
+
+/** Datos de la boleta que dijo para una venta nueva */
+function saleReceipt(m: AiMovement): Pick<ProposalMovement, 'receipt' | 'wantsReceipt' | 'receiptFormat'> {
+  const receipt = receiptFromSaid({ institution: m.institucion, document: m.documento, address: m.direccion })
+  const has = hasReceiptFields(receipt)
+  return {
+    receipt: has ? receipt : null,
+    wantsReceipt: Boolean(m.boleta || has || m.formato),
+    receiptFormat: m.formato ?? 'A4',
   }
 }
