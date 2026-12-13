@@ -4,8 +4,8 @@ import { requireAuth } from '@/lib/auth-session'
 import { getErrorMessage, readJsonObject } from '@/lib/api-utils'
 import { CACHE_TAGS } from '@/lib/cache-tags'
 import * as salesAPI from '@backend/API/sales'
-import { prisma } from '@/lib/prisma'
-import { CustomerDocType, Prisma } from '@prisma/client'
+import { ReceiptAccessError, canSeeSale, updateSaleReceipt } from '@backend/API/receipts'
+import { ReceiptFieldError } from '@backend/API/receipt-fields'
 
 type SaleDetail = NonNullable<Awaited<ReturnType<typeof salesAPI.getSaleById>>>
 type SaleDetailItem = SaleDetail['items'][number]
@@ -32,12 +32,6 @@ type SerializedSaleDetail = Omit<SaleDetail, 'subtotal' | 'tax' | 'total' | 'ite
         | null
     }
   >
-}
-
-const customerDocTypes = new Set(Object.values(CustomerDocType))
-
-function isCustomerDocType(value: string): value is CustomerDocType {
-  return customerDocTypes.has(value as CustomerDocType)
 }
 
 function serializeSaleDetail(sale: SaleDetail): SerializedSaleDetail {
@@ -84,7 +78,7 @@ export async function GET(
       )
     }
 
-    if (user.role === 'CAJERO' && sale.userId !== user.id) {
+    if (!canSeeSale(user, sale)) {
       return NextResponse.json(
         { error: 'No autorizado para ver esta venta' },
         { status: 403 }
@@ -118,166 +112,7 @@ export async function PATCH(
     const { id } = await params
     const body = await readJsonObject(request)
 
-    const existingSale = await prisma.sale.findUnique({
-      where: { id },
-      select: { id: true, userId: true, customerDocType: true },
-    })
-
-    if (!existingSale) {
-      return NextResponse.json(
-        { error: 'Venta no encontrada' },
-        { status: 404 }
-      )
-    }
-
-    if (user.role === 'CAJERO' && existingSale.userId !== user.id) {
-      return NextResponse.json(
-        { error: 'No autorizado para editar esta venta' },
-        { status: 403 }
-      )
-    }
-
-    const updateData: Prisma.SaleUpdateInput = {}
-    let nextCustomerDocType: CustomerDocType | null | undefined
-
-    if (body.customerName !== undefined) {
-      if (body.customerName === null || body.customerName === '') {
-        updateData.customerName = null
-      } else {
-        const name = String(body.customerName).trim()
-        if (name.length > 200) {
-          return NextResponse.json(
-            { error: 'Nombre de cliente muy largo (máx 200 caracteres)' },
-            { status: 400 }
-          )
-        }
-        updateData.customerName = name || null
-      }
-    }
-
-    if (body.customerDocType !== undefined) {
-      const rawDocType = body.customerDocType
-
-      if (rawDocType === null || rawDocType === '') {
-        updateData.customerDocType = null
-        nextCustomerDocType = null
-      } else if (typeof rawDocType !== 'string') {
-        return NextResponse.json({ error: 'Tipo de documento inválido' }, { status: 400 })
-      } else {
-        let docType = rawDocType.trim().toUpperCase()
-
-        if (docType === 'CEDULA') docType = 'DNI'
-
-        if (!isCustomerDocType(docType)) {
-          return NextResponse.json({ error: 'Tipo de documento inválido' }, { status: 400 })
-        }
-
-        updateData.customerDocType = docType
-        nextCustomerDocType = docType
-      }
-    }
-
-    if (body.customerDocNumber !== undefined) {
-      const rawDocNumber = body.customerDocNumber
-
-      if (rawDocNumber === null || rawDocNumber === '') {
-        updateData.customerDocNumber = null
-      } else {
-        const docNumber = String(rawDocNumber).trim()
-
-        if (docNumber.length > 20) {
-          return NextResponse.json(
-            { error: 'Número de documento muy largo (máx 20 caracteres)' },
-            { status: 400 }
-          )
-        }
-
-        const effectiveDocType = nextCustomerDocType ?? existingSale.customerDocType ?? null
-        const digitsOnly = /^\d+$/.test(docNumber)
-
-        if (effectiveDocType === 'DNI') {
-          if (!digitsOnly || docNumber.length !== 8) {
-            return NextResponse.json(
-              { error: 'DNI inválido: debe tener exactamente 8 dígitos' },
-              { status: 400 }
-            )
-          }
-        } else if (effectiveDocType === 'RUC') {
-          if (!digitsOnly || docNumber.length !== 11) {
-            return NextResponse.json(
-              { error: 'RUC inválido: debe tener exactamente 11 dígitos' },
-              { status: 400 }
-            )
-          }
-        } else if (effectiveDocType === 'PASAPORTE') {
-          if (!/^[A-Za-z0-9]{6,12}$/.test(docNumber)) {
-            return NextResponse.json(
-              { error: 'Pasaporte inválido: usa 6 a 12 caracteres alfanuméricos' },
-              { status: 400 }
-            )
-          }
-        }
-
-        updateData.customerDocNumber = docNumber || null
-      }
-    }
-
-    if (body.customerAddress !== undefined) {
-      if (body.customerAddress === null || body.customerAddress === '') {
-        updateData.customerAddress = null
-      } else {
-        const address = String(body.customerAddress).trim()
-        if (address.length > 500) {
-          return NextResponse.json(
-            { error: 'Dirección muy larga (máx 500 caracteres)' },
-            { status: 400 }
-          )
-        }
-        updateData.customerAddress = address || null
-      }
-    }
-
-    if (body.institutionName !== undefined) {
-      if (body.institutionName === null || body.institutionName === '') {
-        updateData.institutionName = null
-      } else {
-        const institution = String(body.institutionName).trim()
-        if (institution.length > 200) {
-          return NextResponse.json(
-            { error: 'Nombre de institución muy largo (máx 200 caracteres)' },
-            { status: 400 }
-          )
-        }
-        updateData.institutionName = institution || null
-      }
-    }
-
-    if (body.observations !== undefined) {
-      if (body.observations === null || body.observations === '') {
-        updateData.observations = null
-      } else {
-        const observations = String(body.observations).trim()
-        if (observations.length > 1000) {
-          return NextResponse.json(
-            { error: 'Observaciones muy largas (máx 1000 caracteres)' },
-            { status: 400 }
-          )
-        }
-        updateData.observations = observations || null
-      }
-    }
-
-    if (Object.keys(updateData).length === 0) {
-      return NextResponse.json(
-        { error: 'No hay datos para actualizar' },
-        { status: 400 }
-      )
-    }
-
-    const updatedSale = await prisma.sale.update({
-      where: { id },
-      data: updateData,
-      select: {
+    const updatedSale = await updateSaleReceipt(id, body, user, {
         id: true,
         saleNumber: true,
         userId: true,
@@ -328,14 +163,19 @@ export async function PATCH(
             fullName: true,
           },
         },
-      },
-    })
+      })
 
     revalidateTag(CACHE_TAGS.salesList)
     revalidateTag(CACHE_TAGS.dashboardSummary)
 
     return NextResponse.json(serializeSaleDetail(updatedSale))
   } catch (error: unknown) {
+    if (error instanceof ReceiptFieldError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+    if (error instanceof ReceiptAccessError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error en PATCH /api/sales/[id]:', error)
 
     if (getErrorMessage(error) === 'No autenticado') {

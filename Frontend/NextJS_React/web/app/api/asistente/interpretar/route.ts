@@ -3,6 +3,8 @@ import { requireCajeroOrAdmin } from '@/lib/auth-session'
 import { getErrorMessage } from '@/lib/api-utils'
 import { checkRateLimit } from '@/lib/rate-limit'
 import * as assistant from '@backend/API/assistant'
+import { findReceipts } from '@backend/API/receipts'
+import { receiptListReply } from '@backend/API/chat-flow'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -92,6 +94,17 @@ export async function POST(request: NextRequest) {
     const ai = await assistant.interpretText(text, catalog, history)
     const canManage = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
     const proposal = assistant.buildProposal(ai, catalog, canManage, text)
+
+    // Boletas ya hechas: aquí se listan; el PDF y los cambios de datos van en Ventas (o por Telegram)
+    if (proposal.receiptSearch) {
+      const rows = await findReceipts(proposal.receiptSearch, user)
+      proposal.answer = receiptListReply(rows, proposal.receiptSearch.format, 'Ábrelas en Ventas para descargar el PDF.').text
+    }
+    if (proposal.receiptEdits?.length) {
+      proposal.receiptEdits = []
+      proposal.answer = 'Los datos de una boleta ya hecha se cambian en Ventas (abre la venta y toca Editar), o pídemelo por Telegram.'
+      proposal.keepPending ||= !proposal.movements.length && !proposal.priceChanges.length
+    }
 
     return NextResponse.json({ transcript: text, proposal })
   } catch (error: unknown) {

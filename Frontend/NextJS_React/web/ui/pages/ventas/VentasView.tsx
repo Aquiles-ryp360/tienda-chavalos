@@ -7,7 +7,7 @@ import { Button } from '@/ui/components/Button'
 import { ReceiptPreview } from '@/ui/components/ReceiptPreview'
 import { EditReceiptModal } from '@/ui/components/EditReceiptModal'
 import { BUSINESS_TIME_ZONE } from '@/lib/business-time'
-import { generateSalePDF } from '@/lib/pdf-generator'
+import { generateSalePDF, receiptFileName } from '@/lib/pdf-generator'
 import { formatMoneyPEN } from '@/lib/format-money'
 import styles from './ventas.module.css'
 
@@ -188,7 +188,7 @@ export function VentasView({ user, initialSales = [] }: VentasViewProps) {
     }
 
     const pdf = generateSalePDF(saleData)
-    pdf.save(`Venta_${saleData.saleNumber}.pdf`)
+    pdf.save(receiptFileName(saleData.saleNumber))
   }
 
   const handleSaveReceipt = (updatedSale: Partial<SaleDetail>) => {

@@ -1,6 +1,6 @@
 import 'server-only'
 import { createHmac, timingSafeEqual } from 'crypto'
-import { richToHtml, type ChatReply } from '@backend/API/chat-flow'
+import { richToHtml, type ChatFile, type ChatReply } from '@backend/API/chat-flow'
 
 /**
  * Bot de Telegram del asistente. Solo necesita TELEGRAM_BOT_TOKEN (de
@@ -34,14 +34,16 @@ export function isValidSecret(header: string | null): boolean {
 
 export class TelegramError extends Error {}
 
-export async function tg<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
+/** Llama a la API de Telegram con JSON, o con FormData cuando lleva un archivo */
+export async function tg<T = unknown>(method: string, body: Record<string, unknown> | FormData = {}): Promise<T> {
   const token = telegramToken()
   if (!token) throw new TelegramError('Falta TELEGRAM_BOT_TOKEN')
+  const isForm = body instanceof FormData
   const res = await fetch(`${API}/bot${token}/${method}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20_000),
+    ...(isForm ? {} : { headers: { 'Content-Type': 'application/json' } }),
+    body: isForm ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(isForm ? 40_000 : 20_000),
   })
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string }
   if (!data.ok) throw new TelegramError(`Telegram ${method}: ${data.description ?? res.status}`)
@@ -87,8 +89,30 @@ async function sendRich(chatId: number | string, reply: ChatReply): Promise<bool
   }
 }
 
-/** Manda la respuesta del asistente (en partes si es muy larga; los botones van en la última) */
+/** Manda un archivo (la boleta en PDF) para descargar */
+export async function sendDocument(chatId: number | string, file: ChatFile) {
+  const form = new FormData()
+  form.set('chat_id', String(chatId))
+  if (file.caption) form.set('caption', file.caption.slice(0, 1000))
+  form.set('document', new Blob([file.bytes.slice()], { type: 'application/pdf' }), file.name)
+  await tg('sendDocument', form)
+}
+
+/** Manda la respuesta del asistente (texto y después los archivos, si hay) */
 export async function sendReply(chatId: number | string, reply: ChatReply) {
+  await sendText(chatId, reply)
+  for (const file of reply.files ?? []) {
+    try {
+      await sendDocument(chatId, file)
+    } catch (error) {
+      console.error('[telegram] No se pudo mandar el archivo:', error)
+      await tg('sendMessage', { chat_id: chatId, text: `⚠️ No pude mandar ${file.name}. Descárgala desde Ventas en la web.` }).catch(() => undefined)
+    }
+  }
+}
+
+/** El texto (en partes si es muy largo; los botones van en la última) */
+async function sendText(chatId: number | string, reply: ChatReply) {
   if (await sendRich(chatId, reply)) return
   const chunks: string[] = []
   let rest = reply.text || '…'

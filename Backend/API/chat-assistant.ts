@@ -3,6 +3,8 @@ import { prisma } from '@web/lib/prisma'
 import { Prisma, UserRole } from '@web/lib/db'
 import * as assistant from './assistant'
 import { saveConfirmed, type SaveResult } from './assistant-save'
+import { findReceipts, receiptPdf, resolveReceiptEdits } from './receipts'
+import type { ReceiptFormat } from './receipt-fields'
 import {
   answerAwaiting,
   applyButton,
@@ -20,10 +22,14 @@ import {
   rememberUserText,
   replyFor,
   savedText,
+  type ChatFile,
   type ChatReply,
   type ChatState,
   mdEscape,
+  parseReceiptButton,
   prependReply,
+  receiptListReply,
+  receiptsToSend,
 } from './chat-flow'
 
 /**
@@ -165,6 +171,8 @@ export const HELP_TEXT =
   '• “Llegaron 10 bolsas de cemento Yura a 26 soles”\n' +
   '• “Vendí 2 palas truper, pagó con Yape”\n' +
   '• “¿A cuánto está el codo de 4?”\n' +
+  '• “Boleta a nombre de Juan para la I.E. San Juan Bosco, 3 bolsas de cemento”\n' +
+  '• “Busca las boletas de ayer”\n' +
   'Te muestro lo que voy a guardar y solo lo guardo cuando me dices “sí”.\n' +
   'Escribe /cancelar para empezar de nuevo.'
 
@@ -179,6 +187,50 @@ async function persist(contactId: string, state: ChatState, isAdmin: boolean, ex
   else if (existed) await clearDraft(contactId)
 }
 
+// ── Boletas en PDF ──────────────────────────────────────────────────────────
+
+/** Arma los PDF de las boletas; si alguna falla, lo dice en el texto */
+async function receiptFiles(
+  contact: ContactWithUser,
+  list: Array<{ saleId: string; format: ReceiptFormat }>
+): Promise<{ files: ChatFile[]; failed: number }> {
+  const files: ChatFile[] = []
+  let failed = 0
+  for (const r of list.slice(0, 5)) {
+    try {
+      const pdf = await receiptPdf(r.saleId, contact.user, r.format)
+      files.push({ name: pdf.fileName, bytes: pdf.bytes, caption: `🧾 Boleta ${pdf.saleNumber}` })
+    } catch (error) {
+      console.error('[chat] No se pudo armar la boleta:', error)
+      failed++
+    }
+  }
+  return { files, failed }
+}
+
+async function withReceipts(
+  contact: ContactWithUser,
+  reply: ChatReply,
+  list: Array<{ saleId: string; format: ReceiptFormat }>
+): Promise<ChatReply> {
+  if (!list.length) return reply
+  const { files, failed } = await receiptFiles(contact, list)
+  if (files.length) reply.files = files
+  if (failed) reply.text += `\n⚠️ No pude armar ${failed === 1 ? 'una boleta' : `${failed} boletas`}. Descárgala desde Ventas en la web.`
+  return reply
+}
+
+/** Busca boletas ya hechas. Si pidió una sola (por número o la última), manda su PDF de frente. */
+async function receiptSearchReply(contact: ContactWithUser, search: NonNullable<assistant.Proposal['receiptSearch']>): Promise<ChatReply> {
+  const rows = await findReceipts(search, contact.user)
+  const direct = rows.length === 1 && (search.last || Boolean(search.number))
+  if (!direct) return receiptListReply(rows, search.format)
+  const r = rows[0]
+  return withReceipts(contact, { text: `🧾 Boleta ${r.saleNumber}${r.customerName ? ` de ${r.customerName}` : ''}.` }, [
+    { saleId: r.id, format: search.format },
+  ])
+}
+
 async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks): Promise<ChatReply> {
   const isAdmin = isAdminRole(contact.user.role)
   if (!evaluate(draft.state, isAdmin).ready) return replyFor(draft.state, isAdmin)
@@ -189,12 +241,13 @@ async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks):
   hooks.onSaved?.(result)
   if (result.status === 201 || result.status === 207) {
     const text = savedText(result.body)
+    const toSend = receiptsToSend(draft.state.proposal!, result.body)
     // Lo guardado se suelta, pero la charla sigue (para preguntas como "¿y cuánto quedó?")
     const s = draft.state
     dropProposal(s)
     rememberReply(s, text)
     await saveDraft(contact.id, s).catch(() => undefined)
-    return { text }
+    return withReceipts(contact, { text }, toSend)
   }
   // No se guardó nada: se devuelve el borrador para corregir
   await saveDraft(contact.id, draft.state)
@@ -254,14 +307,24 @@ export async function handleText(
     const ai = await assistant.interpretText(clean, catalog, historyForAi(s))
     const proposal = assistant.buildProposal(ai, catalog, isAdmin, clean)
     rememberUserText(s, clean)
+    const editWarnings = proposal.receiptEdits?.length ? await resolveReceiptEdits(proposal.receiptEdits, contact.user) : []
+    if (proposal.receiptEdits) proposal.receiptEdits = proposal.receiptEdits.filter((e) => e.sale)
     let reply: ChatReply
-    if (proposal.keepPending) {
+    if (proposal.receiptSearch && proposal.keepPending) {
+      // Buscar boletas: se responde y lo pendiente queda igual
+      reply = await receiptSearchReply(contact, proposal.receiptSearch)
+      const pending = conversationReply(s, { ...proposal, answer: null, lookups: [] }, isAdmin)
+      if (pending.buttons) {
+        reply.text += `\n\n${pending.text.replace(/^No guardé nada[^\n]*\n\n/, '')}`
+        reply.buttons = [...(reply.buttons ?? []), ...pending.buttons]
+      }
+    } else if (proposal.keepPending) {
       // Pregunta o charla: se responde y lo pendiente queda igual
       reply = conversationReply(s, proposal, isAdmin)
     } else {
       if (!s.proposal) s.userTexts = []
       s.userTexts.push(clean.slice(0, 1000))
-      const warnings = loadProposal(s, proposal, isAdmin)
+      const warnings = [...editWarnings, ...loadProposal(s, proposal, isAdmin)]
       reply = replyFor(s, isAdmin, warnings)
       if (proposal.answer) prependReply(reply, proposal.answer)
     }
@@ -294,6 +357,11 @@ export async function handleAudio(
 /** Un botón tocado */
 export async function handleButton(contact: ContactWithUser, data: string, hooks: SaveHooks = {}): Promise<ChatReply> {
   const isAdmin = isAdminRole(contact.user.role)
+  const receipt = parseReceiptButton(data)
+  if (receipt) {
+    // Boleta ya hecha: no toca lo pendiente
+    return withReceipts(contact, { text: 'Aquí está la boleta.' }, [receipt])
+  }
   const draft = await loadDraft(contact.id)
   if (data === 'x') {
     pruneTalk(draft.state)

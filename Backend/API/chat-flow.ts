@@ -10,6 +10,7 @@ import type {
 } from './assistant'
 import { priceTarget } from './assistant'
 import type { ConfirmInput } from './assistant-save'
+import { receiptSummary, type ReceiptFormat } from './receipt-fields'
 
 /**
  * El asistente por chat (Telegram ahora, WhatsApp después), sin depender del
@@ -36,6 +37,14 @@ export interface ChatReply {
    * para los canales que dibujan tablas (Telegram). Si no se puede, se usa "text".
    */
   rich?: string
+  /** Archivos para mandar después del texto (boletas en PDF) */
+  files?: ChatFile[]
+}
+
+export interface ChatFile {
+  name: string
+  bytes: Uint8Array
+  caption?: string
 }
 
 export type Awaiting =
@@ -238,7 +247,8 @@ function hasContent(p: Proposal) {
   return (
     p.movements.some((m) => m.items.length > 0) ||
     p.priceChanges.length + p.newPresentations.length + p.counts.length + p.newProducts.length + p.deactivations.length + p.notes.length >
-      0
+      0 ||
+    (p.receiptEdits ?? []).some((e) => e.sale)
   )
 }
 
@@ -372,7 +382,14 @@ export function summaryText(s: ChatState, p: Proposal): string {
     if (m.type === 'SALIDA' && m.reason) head += ` (${m.reason})`
     L.push(head, ...lines)
     if (m.type === 'VENTA' && total > 0) L.push(`Total: ${money(total)}`)
+    if (m.type === 'VENTA' && (m.wantsReceipt || m.receipt)) {
+      const who = receiptSummary({ customerName: m.customerName, ...(m.receipt ?? {}) })
+      L.push(`🧾 Boleta${m.receiptFormat === 'TICKET' ? ' en ticket' : ''}: ${who || 'sin datos del cliente'}`)
+    }
     L.push('')
+  }
+  for (const e of p.receiptEdits ?? []) {
+    if (e.sale) L.push(`🧾 Boleta ${e.sale.saleNumber} (${money(e.sale.total)}): poner ${receiptSummary(e.fields)}`)
   }
   for (const c of p.priceChanges) {
     if (c.product) {
@@ -926,6 +943,7 @@ export function buildPayload(s: ChatState): ConfirmInput {
         customerName: m.type === 'VENTA' ? m.customerName : null,
         supplierName: m.type === 'ENTRADA' ? m.supplierName : null,
         reason: m.type === 'SALIDA' ? m.reason : null,
+        receipt: m.type === 'VENTA' && m.receipt ? { ...m.receipt } : null,
       }))
       .filter((m) => m.items.length > 0),
     priceChanges: p.priceChanges
@@ -942,6 +960,69 @@ export function buildPayload(s: ChatState): ConfirmInput {
     newProducts: p.newProducts.map((n) => ({ name: n.name.trim(), unit: n.unit, price: newProductPrice(s, n)! })),
     deactivations: p.deactivations.map((d) => ({ productId: d.product.id })),
     notes: p.notes.map((n) => ({ text: n.text, productId: n.productId })),
+    receiptEdits: (p.receiptEdits ?? [])
+      .filter((e) => e.sale)
+      .map((e) => ({ saleId: e.sale!.id, fields: { ...e.fields } })),
+  }
+}
+
+/** Boletas que hay que mandar en PDF después de guardar: las ventas que las pidieron y las corregidas */
+export function receiptsToSend(
+  p: Proposal,
+  body: { movements?: Array<{ type: string; id?: string }>; receipts?: Array<{ id: string }> }
+): Array<{ saleId: string; format: ReceiptFormat }> {
+  // Mismo orden en que se guardaron las ventas
+  const asked = p.movements.filter((m) => m.type === 'VENTA' && m.items.some((it) => (it.status === 'ok' && it.product) || (it.status === 'nuevo' && it.newProduct)))
+  const savedSales = (body.movements ?? []).filter((m) => m.type === 'VENTA' && m.id)
+  const out: Array<{ saleId: string; format: ReceiptFormat }> = []
+  savedSales.forEach((m, i) => {
+    const sale = asked[i]
+    if (sale?.wantsReceipt) out.push({ saleId: m.id!, format: sale.receiptFormat ?? 'A4' })
+  })
+  const edits = (p.receiptEdits ?? []).filter((e) => e.sale)
+  for (const r of body.receipts ?? []) {
+    out.push({ saleId: r.id, format: edits.find((e) => e.sale!.id === r.id)?.format ?? 'A4' })
+  }
+  return out
+}
+
+// ── Boletas ya hechas ───────────────────────────────────────────────────────
+
+export interface ReceiptRow {
+  id: string
+  saleNumber: string
+  createdAt: Date | string
+  customerName: string | null
+  institutionName?: string | null
+  total: number | string | { toString(): string }
+}
+
+/** Botón que manda el PDF de una boleta: "b:<id>:A" (A4) o "b:<id>:T" (ticket) */
+export function receiptButtonData(saleId: string, format: ReceiptFormat) {
+  return `b:${saleId}:${format === 'TICKET' ? 'T' : 'A'}`
+}
+
+export function parseReceiptButton(data: string): { saleId: string; format: ReceiptFormat } | null {
+  const m = data.match(/^b:([A-Za-z0-9_-]{5,40}):([AT])$/)
+  return m ? { saleId: m[1], format: m[2] === 'T' ? 'TICKET' : 'A4' } : null
+}
+
+function shortDate(d: Date | string) {
+  return new Date(d).toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit' })
+}
+
+/** Lista de boletas encontradas, con un botón para el PDF de cada una */
+export function receiptListReply(rows: ReceiptRow[], format: ReceiptFormat, hint = 'Toca una para recibir su PDF.'): ChatReply {
+  if (!rows.length) return { text: 'No encontré boletas con esos datos. Prueba con otro nombre, la fecha o el número.' }
+  const lines = rows.map((r) => {
+    const who = [r.customerName, r.institutionName].filter(Boolean).join(' · ') || 'sin nombre'
+    return `• ${r.saleNumber} · ${shortDate(r.createdAt)} · ${who} · ${money(Number(r.total))}`
+  })
+  return {
+    text: `🧾 ${rows.length === 1 ? 'Encontré esta boleta' : `Encontré ${rows.length} boletas`}:\n${lines.join('\n')}\n\n${hint}`,
+    buttons: rows.map((r) => [
+      { label: cut(`${r.saleNumber} · ${r.customerName ?? 'sin nombre'} · ${money(Number(r.total))}`, 60), data: receiptButtonData(r.id, format) },
+    ]),
   }
 }
 

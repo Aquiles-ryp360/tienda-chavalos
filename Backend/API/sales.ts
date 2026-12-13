@@ -1,6 +1,7 @@
 import { prisma } from '@web/lib/prisma'
 import type { Sale, ProductPresentation } from '@web/lib/db'
 import { PaymentMethod, StockMovementType, ProductUnit, Prisma, UserRole } from '@web/lib/db'
+import type { ReceiptFields } from './receipt-fields'
 
 const QUANTITY_EPSILON = 1e-9
 
@@ -43,6 +44,8 @@ export interface CreateSaleInput {
   overrideNote?: string
   /** Nota libre de la venta (por ejemplo "Pagó con Yape" desde el asistente) */
   observations?: string
+  /** Datos de la boleta ya validados con parseReceiptFields (documento, dirección, institución) */
+  receipt?: ReceiptFields
 }
 
 export interface SaleWithDetails extends Sale {
@@ -91,6 +94,7 @@ const saleListSelect = {
   saleNumber: true,
   createdAt: true,
   customerName: true,
+  institutionName: true,
   paymentMethod: true,
   total: true,
   user: {
@@ -472,6 +476,14 @@ export async function createSale(input: CreateSaleInput): Promise<SaleWithDetail
         stockOverride: input.forcePhysicalStock || false,
         overrideNote: input.overrideNote || null,
         observations: input.observations || null,
+        ...(input.receipt
+          ? {
+              customerDocType: input.receipt.customerDocType ?? null,
+              customerDocNumber: input.receipt.customerDocNumber ?? null,
+              customerAddress: input.receipt.customerAddress ?? null,
+              institutionName: input.receipt.institutionName ?? null,
+            }
+          : {}),
       },
     })
 
@@ -579,6 +591,8 @@ export async function listSales(options: {
   userId?: string
   startDate?: Date
   endDate?: Date
+  /** Palabras del cliente, la institución o el número (todas deben aparecer) */
+  search?: string
   limit?: number
   offset?: number
 }) {
@@ -586,6 +600,17 @@ export async function listSales(options: {
 
   if (options.userId) {
     where.userId = options.userId
+  }
+
+  const words = (options.search ?? '').trim().split(/\s+/).filter((w) => w.length > 1).slice(0, 6)
+  if (words.length) {
+    where.AND = words.map((w) => ({
+      OR: [
+        { customerName: { contains: w, mode: 'insensitive' } },
+        { institutionName: { contains: w, mode: 'insensitive' } },
+        { saleNumber: { contains: w, mode: 'insensitive' } },
+      ],
+    }))
   }
 
   if (options.startDate || options.endDate) {

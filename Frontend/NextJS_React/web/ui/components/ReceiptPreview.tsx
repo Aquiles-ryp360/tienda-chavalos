@@ -1,5 +1,5 @@
 import { formatMoneyPEN } from '@/lib/format-money'
-import { BUSINESS_INFO, BUSINESS_PHONES_TEXT } from '@/lib/business-info'
+import { BUSINESS_INFO, BUSINESS_PHONES_TEXT, RECEIPT_DISCLAIMER, RECEIPT_TITLE } from '@/lib/business-info'
 import styles from './receiptPreview.module.css'
 
 interface ReceiptPreviewProps {
@@ -46,7 +46,7 @@ export function ReceiptPreview({ sale }: ReceiptPreviewProps) {
         <p className={styles.businessInfo}>Teléfono: {BUSINESS_PHONES_TEXT}</p>
       </div>
 
-      <h3 className={styles.title}>NOTA DE VENTA</h3>
+      <h3 className={styles.title}>{RECEIPT_TITLE}</h3>
       <p className={styles.subtitle}>(Documento interno - No válido para efectos tributarios)</p>
 
       <div className={styles.divider} />
@@ -184,7 +184,7 @@ export function ReceiptPreview({ sale }: ReceiptPreviewProps) {
       {/* Pie */}
       <div className={styles.footer}>
         <p className={styles.thanks}>¡Gracias por su compra!</p>
-        <p className={styles.disclaimer}>Documento interno / Nota de venta (no electrónica)</p>
+        <p className={styles.disclaimer}>{RECEIPT_DISCLAIMER}</p>
       </div>
     </div>
   )

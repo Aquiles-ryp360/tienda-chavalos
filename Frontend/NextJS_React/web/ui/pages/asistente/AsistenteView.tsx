@@ -17,6 +17,7 @@ import type {
   ProposalNewProduct,
   ProposalPriceChange,
 } from '@backend/API/assistant'
+import { receiptSummary } from '@backend/API/receipt-fields'
 import styles from './asistente.module.css'
 
 interface AsistenteViewProps {
@@ -523,6 +524,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       if (m.type === 'ENTRADA' && m.supplierName) L.push(`  proveedor: ${m.supplierName}`)
       if (m.type === 'VENTA')
         L.push(`  pago: ${m.paidWithYape ? 'YAPE' : m.paymentMethod}${m.customerName ? `, cliente ${m.customerName}` : ''}`)
+      if (m.type === 'VENTA' && m.receipt) L.push(`  boleta: ${receiptSummary(m.receipt)}`)
       if (m.type === 'SALIDA' && m.reason) L.push(`  motivo: ${m.reason}`)
     }
     for (const c of priceChanges) {
@@ -949,6 +951,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
         customerName: m.type === 'VENTA' ? m.customerName : null,
         supplierName: m.type === 'ENTRADA' ? m.supplierName : null,
         reason: m.type === 'SALIDA' ? m.reason : null,
+        receipt: m.type === 'VENTA' ? (m.receipt ?? null) : null,
       }))
       .filter((m) => m.items.length > 0)
     // "Guardar la caja como forma de venta" (solo admin)
