@@ -69,12 +69,16 @@ function keyboard(reply: ChatReply) {
  */
 async function sendRich(chatId: number | string, reply: ChatReply): Promise<boolean> {
   if (!reply.rich || reply.rich.length > 30_000) return false
-  try {
-    await tg('sendRichMessage', { chat_id: chatId, rich_message: { markdown: reply.rich }, ...keyboard(reply) })
-    console.info('[telegram] consulta enviada como tabla')
-    return true
-  } catch (error) {
-    console.warn('[telegram] sin tabla enriquecida, uso letra de ancho fijo:', error instanceof Error ? error.message : error)
+  // La documentación no confirma que el mensaje enriquecido lleve botones:
+  // si hay botones (algo pendiente de guardar), va la tabla de ancho fijo, que sí los lleva.
+  if (!reply.buttons?.length) {
+    try {
+      await tg('sendRichMessage', { chat_id: chatId, rich_message: { markdown: reply.rich } })
+      console.info('[telegram] consulta enviada como tabla')
+      return true
+    } catch (error) {
+      console.warn('[telegram] sin tabla enriquecida, uso letra de ancho fijo:', error instanceof Error ? error.message : error)
+    }
   }
   const html = richToHtml(reply.rich)
   if (html.length > MAX_TEXT) return false
