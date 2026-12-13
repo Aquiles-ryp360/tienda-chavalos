@@ -33,8 +33,9 @@ export interface ChatReply {
   text: string
   buttons?: ChatButton[][]
   /**
-   * Solo en respuestas a consultas: el mismo mensaje en Markdown con tablas,
-   * para los canales que dibujan tablas (Telegram). Si no se puede, se usa "text".
+   * El mismo mensaje en Markdown con tablas (consultas de precio y resúmenes
+   * para confirmar), para los canales que las dibujan (Telegram). Si no se
+   * puede, se usa "text".
    */
   rich?: string
   /** Archivos para mandar después del texto (boletas en PDF) */
@@ -341,38 +342,78 @@ function stockAfter(s: ChatState, p: Proposal) {
 
 const TITLE = { ENTRADA: '📥 Llegó mercadería', VENTA: '🧾 Venta', SALIDA: '📤 Salida sin venta' } as const
 
-export function summaryText(s: ChatState, p: Proposal): string {
-  const L: string[] = []
+/** Una línea del resumen: el texto de siempre y, si se puede, sus celdas para la tabla */
+interface SummaryItem {
+  line: string
+  cells: string[] | null
+}
+
+interface MovementSummary {
+  head: string
+  columns: string[]
+  items: SummaryItem[]
+  /** Líneas que van debajo (total, boleta) */
+  after: string[]
+}
+
+const COLUMNS = {
+  VENTA: ['Producto', 'Cant.', 'S/ c/u', 'S/ total', 'Quedan'],
+  ENTRADA: ['Producto', 'Cant.', 'Costo S/', 'Habrá'],
+  SALIDA: ['Producto', 'Cant.', 'Quedan'],
+} as const
+
+const n2 = (v: number) => v.toFixed(2)
+
+/** Ventas, llegadas y salidas de la propuesta, listas para texto o tabla */
+function movementSummaries(s: ChatState, p: Proposal): MovementSummary[] {
   const after = stockAfter(s, p)
+  const out: MovementSummary[] = []
   for (const m of p.movements) {
-    const lines: string[] = []
+    const items: SummaryItem[] = []
     let total = 0
     for (const it of m.items) {
       if (it.status === 'elegir') {
-        lines.push(`• ${fmtQty(it.qty)} de “${cut(it.said, 50)}” (falta elegir cuál)`)
+        items.push({ line: `• ${fmtQty(it.qty)} de “${cut(it.said, 50)}” (falta elegir cuál)`, cells: null })
       } else if (it.status === 'no_encontrado') {
-        lines.push(`• “${cut(it.said, 50)}” (no está en el catálogo)`)
+        items.push({ line: `• “${cut(it.said, 50)}” (no está en el catálogo)`, cells: null })
       } else if (isNew(it)) {
+        const np = it.newProduct!
         const price = newPriceOf(s, it)
-        lines.push(
-          `• ${fmtQty(it.qty)} ${it.newProduct!.unit.toLowerCase()} de ${it.newProduct!.name} (producto nuevo${price !== null ? `, se vende a ${money(price)}` : ''})`
-        )
+        const qty = `${fmtQty(it.qty)} ${unitShort(np.unit)}`
         if (m.type === 'VENTA' && price !== null) total += price * it.qty
+        const cells =
+          m.type === 'VENTA'
+            ? [`${np.name} (nuevo)`, qty, price !== null ? n2(price) : '?', price !== null ? n2(price * it.qty) : '?', '']
+            : m.type === 'ENTRADA'
+              ? [`${np.name} (nuevo)`, qty, '', fmtQty(it.qty)]
+              : [`${np.name} (nuevo)`, qty, '']
+        items.push({
+          line: `• ${fmtQty(it.qty)} ${np.unit.toLowerCase()} de ${np.name} (producto nuevo${price !== null ? `, se vende a ${money(price)}` : ''})`,
+          cells,
+        })
       } else if (it.product) {
         const e = effective(s, it)
+        const qty = `${fmtQty(e.qty)} ${unitShort(e.unitName)}`
+        const st = after.get(it.key)
+        const left = st !== undefined ? fmtQty(round3(st)) : ''
         let line = `• ${fmtQty(e.qty)} ${e.unitName.toLowerCase()} de ${it.product.name}`
-        if (m.type === 'ENTRADA' && e.unitCost !== null) line += ` · costo ${money(e.unitCost)} c/u`
-        if (m.type === 'VENTA') {
+        let cells: string[]
+        if (m.type === 'ENTRADA') {
+          if (e.unitCost !== null) line += ` · costo ${money(e.unitCost)} c/u`
+          cells = [it.product.name, qty, e.unitCost !== null ? n2(e.unitCost) : '', left]
+        } else if (m.type === 'VENTA') {
           const unit = e.unitPrice ?? e.listPrice
           line += ` × ${money(unit)} = ${money(unit * e.qty)}`
           total += unit * e.qty
+          cells = [it.product.name, qty, n2(unit), n2(unit * e.qty), left]
+        } else {
+          cells = [it.product.name, qty, left]
         }
-        const st = after.get(it.key)
-        if (st !== undefined) line += ` (quedan ${fmtQty(round3(st))})`
-        lines.push(line)
+        if (st !== undefined) line += ` (quedan ${left})`
+        items.push({ line, cells })
       }
     }
-    if (!lines.length) continue
+    if (!items.length) continue
     let head: string = TITLE[m.type]
     if (m.type === 'ENTRADA' && m.supplierName) head += ` de ${m.supplierName}`
     if (m.type === 'VENTA') {
@@ -380,14 +421,20 @@ export function summaryText(s: ChatState, p: Proposal): string {
       head += ` (${pay}${m.customerName ? `, ${m.customerName}` : ''})`
     }
     if (m.type === 'SALIDA' && m.reason) head += ` (${m.reason})`
-    L.push(head, ...lines)
-    if (m.type === 'VENTA' && total > 0) L.push(`Total: ${money(total)}`)
+    const afterLines: string[] = []
+    if (m.type === 'VENTA' && total > 0) afterLines.push(`Total: ${money(total)}`)
     if (m.type === 'VENTA' && (m.wantsReceipt || m.receipt)) {
       const who = receiptSummary({ customerName: m.customerName, ...(m.receipt ?? {}) })
-      L.push(`🧾 Boleta${m.receiptFormat === 'TICKET' ? ' en ticket' : ''}: ${who || 'sin datos del cliente'}`)
+      afterLines.push(`🧾 Boleta${m.receiptFormat === 'TICKET' ? ' en ticket' : ''}: ${who || 'sin datos del cliente'}`)
     }
-    L.push('')
+    out.push({ head, columns: [...COLUMNS[m.type]], items, after: afterLines })
   }
+  return out
+}
+
+/** Lo demás del resumen (precios, conteos, productos nuevos…), siempre en líneas */
+function otherSummaryLines(s: ChatState, p: Proposal): string[] {
+  const L: string[] = []
   for (const e of p.receiptEdits ?? []) {
     if (e.sale) L.push(`🧾 Boleta ${e.sale.saleNumber} (${money(e.sale.total)}): poner ${receiptSummary(e.fields)}`)
   }
@@ -409,6 +456,42 @@ export function summaryText(s: ChatState, p: Proposal): string {
   }
   for (const d of p.deactivations) L.push(`🗑️ Quitar del catálogo: ${d.product.name}`)
   for (const n of p.notes) L.push(`📝 Anoto para revisar: ${cut(n.text, 160)}`)
+  return L
+}
+
+export function summaryText(s: ChatState, p: Proposal): string {
+  const L: string[] = []
+  for (const m of movementSummaries(s, p)) L.push(m.head, ...m.items.map((i) => i.line), ...m.after, '')
+  L.push(...otherSummaryLines(s, p))
+  return L.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/**
+ * ¿El resumen va con tablas? Lo decide la IA; si no dijo nada, cuando alguna
+ * venta, llegada o salida tiene 2 o más productos.
+ */
+export function wantsSummaryTable(s: ChatState, p: Proposal): boolean {
+  const rows = movementSummaries(s, p).map((m) => m.items.filter((i) => i.cells).length)
+  if (!rows.some((n) => n > 0)) return false
+  return p.table ?? rows.some((n) => n >= 2)
+}
+
+/** El mismo resumen en Markdown, con cada venta, llegada o salida como tabla */
+export function summaryRich(s: ChatState, p: Proposal): string {
+  const L: string[] = []
+  for (const m of movementSummaries(s, p)) {
+    L.push(`**${mdEscape(m.head)}**`)
+    const rows = m.items.filter((i) => i.cells)
+    if (rows.length) {
+      L.push('', `| ${m.columns.join(' | ')} |`, `|:--|${m.columns.slice(1).map(() => '--:').join('|')}|`)
+      for (const r of rows) L.push(`| ${r.cells!.map(mdEscape).join(' | ')} |`)
+      L.push('')
+    }
+    for (const i of m.items.filter((x) => !x.cells)) L.push(mdEscape(i.line))
+    for (const a of m.after) L.push(a.startsWith('Total:') ? `**${mdEscape(a)}**` : mdEscape(a))
+    L.push('')
+  }
+  L.push(...otherSummaryLines(s, p).map(mdEscape))
   return L.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
@@ -507,9 +590,22 @@ export function richToHtml(md: string): string {
   return out.join('\n')
 }
 
-/** Tabla de ancho fijo para pantalla de celular: el nombre se parte en varias líneas */
+/**
+ * Tabla de ancho fijo para pantalla de celular (cualquier número de columnas):
+ * el nombre se parte en varias líneas y lo demás va alineado a la derecha.
+ */
 function monoTable(rows: string[][]): string {
-  const NAME = 16
+  // En la tabla angosta el precio va sin "S/" ni unidad (la unidad ya está en "Hay")
+  const priceOf = (t: string) => t.replace(/^S\/\s*/, '').replace(/\s*\/.*$/, '')
+  const HEAD_SHORT: Record<string, string> = { 'Precio S/': 'S/', 'S/ c/u': 'c/u', 'S/ total': 'Total', 'Costo S/': 'Costo', Quedan: 'Qda' }
+  const money = rows[0].map((h) => /S\//.test(h))
+  const cells = rows.map((r, i) =>
+    r.map((c, j) => (j === 0 ? c : i === 0 ? (HEAD_SHORT[c] ?? c) : money[j] ? priceOf(c) : c))
+  )
+  const widths = cells[0].map((_, j) => (j === 0 ? 0 : Math.max(...cells.map((r) => (r[j] ?? '').length))))
+  // Unos 34 caracteres caben en un celular: el nombre usa lo que sobra (entre 10 y 16)
+  const rest = widths.slice(1).reduce((a, w) => a + w + 1, 0)
+  const NAME = Math.min(16, Math.max(10, 34 - rest))
   const wrap = (t: string) => {
     const parts: string[] = []
     let line = ''
@@ -524,16 +620,11 @@ function monoTable(rows: string[][]): string {
     if (line) parts.push(line)
     return parts.flatMap((x) => x.match(new RegExp(`.{1,${NAME}}`, 'g')) ?? [''])
   }
-  // En la tabla angosta el precio va sin "S/" ni unidad (la unidad ya está en "Hay")
-  const priceOf = (t: string) => t.replace(/^S\/\s*/, '').replace(/\s*\/.*$/, '')
-  const cells = rows.map((r, i) => [r[0] ?? '', i === 0 ? 'S/' : priceOf(r[1] ?? ''), r[2] ?? ''])
-  const w1 = Math.max(...cells.map((r) => r[1].length))
-  const w2 = Math.max(...cells.map((r) => r[2].length))
   const out: string[] = []
   for (const r of cells) {
-    const name = wrap(r[0])
-    const price = r[1]
-    out.push(`${name[0].padEnd(NAME)} ${price.padStart(w1)} ${r[2].padStart(w2)}`.trimEnd())
+    const name = wrap(r[0] ?? '')
+    const others = r.slice(1).map((c, j) => (c ?? '').padStart(widths[j + 1]))
+    out.push(`${(name[0] ?? '').padEnd(NAME)} ${others.join(' ')}`.trimEnd())
     for (const extra of name.slice(1)) out.push(extra)
   }
   return out.join('\n')
@@ -674,15 +765,14 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   }
 }
 
-/** El mensaje que se manda después de cada paso */
 /**
- * Arma el mensaje: "text" normal y, si hay consultas de precio, "rich" con
- * las mismas partes pero las consultas como tabla.
+ * Arma el mensaje: "text" normal y, si hay consultas de precio o un resumen
+ * con tablas, "rich" con las mismas partes pero esas como tabla.
  */
 class Parts {
   text: string[] = []
   rich: string[] = []
-  lookup = false
+  tables = false
   add(t: string) {
     this.text.push(t)
     this.rich.push(mdEscape(t))
@@ -692,14 +782,22 @@ class Parts {
     if (!t) return false
     this.text.push(t)
     this.rich.push(lookupRich(p))
-    this.lookup = true
+    this.tables = true
     return true
+  }
+  /** Resumen de lo que se va a guardar: tabla si la IA lo eligió o hay varios productos */
+  addSummary(s: ChatState, p: Proposal, summary: string) {
+    this.text.push(summary)
+    if (wantsSummaryTable(s, p)) {
+      this.rich.push(summaryRich(s, p))
+      this.tables = true
+    } else this.rich.push(mdEscape(summary))
   }
   reply(buttons?: ChatButton[][]): ChatReply {
     return {
       text: this.text.join('\n\n'),
       ...(buttons ? { buttons } : {}),
-      ...(this.lookup ? { rich: this.rich.join('\n\n') } : {}),
+      ...(this.tables ? { rich: this.rich.join('\n\n') } : {}),
     }
   }
 }
@@ -717,7 +815,8 @@ export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []
     else if (!looks) parts.add('No entendí qué registrar. Cuéntame qué llegó, qué se vendió o qué precio cambia.')
     return parts.reply()
   }
-  parts.add(ev.summary)
+  if (p) parts.addSummary(s, p, ev.summary)
+  else parts.add(ev.summary)
   if (ev.ready) {
     if (p?.question) parts.add(p.question)
     parts.add('¿Lo guardo?')

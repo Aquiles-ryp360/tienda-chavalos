@@ -81,3 +81,41 @@ export function roundToDecimals(value: number, decimals: number): number {
   const factor = Math.pow(10, decimals)
   return Math.round(value * factor) / factor
 }
+
+const UNITS = ['', 'UNO', 'DOS', 'TRES', 'CUATRO', 'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE', 'DIEZ', 'ONCE', 'DOCE', 'TRECE', 'CATORCE', 'QUINCE', 'DIECISÉIS', 'DIECISIETE', 'DIECIOCHO', 'DIECINUEVE', 'VEINTE', 'VEINTIUNO', 'VEINTIDÓS', 'VEINTITRÉS', 'VEINTICUATRO', 'VEINTICINCO', 'VEINTISÉIS', 'VEINTISIETE', 'VEINTIOCHO', 'VEINTINUEVE']
+const TENS = ['', '', '', 'TREINTA', 'CUARENTA', 'CINCUENTA', 'SESENTA', 'SETENTA', 'OCHENTA', 'NOVENTA']
+const HUNDREDS = ['', 'CIENTO', 'DOSCIENTOS', 'TRESCIENTOS', 'CUATROCIENTOS', 'QUINIENTOS', 'SEISCIENTOS', 'SETECIENTOS', 'OCHOCIENTOS', 'NOVECIENTOS']
+
+/** 0–999 en letras */
+function hundredsInWords(n: number): string {
+  if (n === 100) return 'CIEN'
+  const h = Math.floor(n / 100)
+  const rest = n % 100
+  const parts = [HUNDREDS[h]]
+  if (rest < 30) parts.push(UNITS[rest])
+  else parts.push(TENS[Math.floor(rest / 10)] + (rest % 10 ? ` Y ${UNITS[rest % 10]}` : ''))
+  return parts.filter(Boolean).join(' ')
+}
+
+/** Entero en letras, hasta 999 999 999 */
+function integerInWords(n: number): string {
+  if (n === 0) return 'CERO'
+  const millions = Math.floor(n / 1_000_000)
+  const thousands = Math.floor((n % 1_000_000) / 1000)
+  const rest = n % 1000
+  const parts: string[] = []
+  if (millions) parts.push(millions === 1 ? 'UN MILLÓN' : `${hundredsInWords(millions).replace(/UNO$/, 'UN')} MILLONES`)
+  if (thousands) parts.push(thousands === 1 ? 'MIL' : `${hundredsInWords(thousands).replace(/UNO$/, 'UN')} MIL`)
+  if (rest) parts.push(hundredsInWords(rest))
+  return parts.join(' ')
+}
+
+/**
+ * Monto en letras, como en las boletas: 180.5 → "CIENTO OCHENTA CON 50/100 SOLES"
+ */
+export function amountInWordsPEN(value: NumericLike): string {
+  const n = Math.max(0, roundToDecimals(decimalToNumber(value) || 0, 2))
+  const whole = Math.floor(n)
+  const cents = Math.round((n - whole) * 100)
+  return `${integerInWords(whole)} CON ${String(cents).padStart(2, '0')}/100 SOLES`
+}

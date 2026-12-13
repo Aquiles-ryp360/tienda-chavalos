@@ -389,6 +389,8 @@ export interface AiResult {
   soloConversa?: boolean
   /** true = se quitó un conteo porque la persona no dijo que contó */
   conteoQuitado?: boolean
+  /** La IA decide si el resumen para confirmar se lee mejor como tabla (null = que decida el código) */
+  tabla?: boolean | null
 }
 
 export type AiIntent = 'ACCION' | 'PREGUNTA' | 'CHARLA'
@@ -549,6 +551,7 @@ export function parseAiResult(raw: unknown): AiResult | null {
     pregunta: strOr(raw.pregunta),
     intencion: (['ACCION', 'PREGUNTA', 'CHARLA'] as const).find((x) => x === raw.intencion) ?? 'ACCION',
     respuesta: strOr(raw.respuesta)?.trim().slice(0, 700) || null,
+    tabla: typeof raw.tabla === 'boolean' ? raw.tabla : null,
   }
 }
 
@@ -602,8 +605,9 @@ const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas
 "productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null}],
 "desactivar":[{"dicho":texto,"producto":#|null}],
 "boletas":{"accion":"BUSCAR|DATOS","buscar":texto|null,"fecha":texto|null,"numero":texto|null,"ultima":bool,"formato":"A4|TICKET"|null,"cliente":texto|null,"institucion":texto|null,"documento":texto|null,"direccion":texto|null}|null,
-"consultas":[texto],"observaciones":[texto],"pregunta":texto|null}
-"producto" y "candidatos" van como números enteros (sin #). Unidades: ${UNIT_LIST}.`
+"consultas":[texto],"observaciones":[texto],"pregunta":texto|null,"tabla":bool}
+"producto" y "candidatos" van como números enteros (sin #). Unidades: ${UNIT_LIST}.
+"tabla": true si lo que hay que confirmar se lee mejor como tabla (casi siempre que una venta, llegada o salida tiene 2 o más productos); false si es una sola cosa sencilla.`
 
 /** Palabras que piden cambios al catálogo: solo entonces se manda esa parte de las reglas */
 const CATALOG_CHANGE_WORDS =
@@ -1105,6 +1109,8 @@ export interface Proposal {
   answer?: string | null
   /** true = este mensaje no cambia lo pendiente (solo se responde) */
   keepPending?: boolean
+  /** Mostrar ventas, llegadas y salidas como tabla (lo decide la IA; null = según cuántos productos) */
+  table?: boolean | null
 }
 
 function defaultPresentation(product: CatalogProduct): CatalogPresentation {
@@ -1303,7 +1309,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       customerName: m.tipo === 'VENTA' ? clean(m.cliente, 100) : null,
       supplierName: m.tipo === 'ENTRADA' ? clean(m.proveedor, 120) : null,
       reason: m.tipo === 'SALIDA' ? clean(m.motivo, 200) : null,
-      ...(m.tipo === 'VENTA' ? saleReceipt(m) : {}),
+      ...(m.tipo === 'VENTA' ? saleReceipt(m, text) : {}),
     }
   })
 
@@ -1511,7 +1517,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
           date: clean(b.fecha, 20),
           number: clean(b.numero, 20),
           last: b.ultima,
-          format: b.formato ?? 'A4',
+          format: receiptFormatFor(b.formato, text),
         }
       : null
   const editFields =
@@ -1524,7 +1530,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
           key: 'b0',
           target: { number: clean(b!.numero, 20), last: b!.ultima || !clean(b!.numero, 20) },
           fields: editFields,
-          format: b!.formato ?? 'A4',
+          format: receiptFormatFor(b!.formato, text),
           sale: null,
         },
       ]
@@ -1556,16 +1562,22 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     // La tabla ya muestra precios y stock: no repetirlos en texto
     answer: (lookups.some((l) => l.products.length) && ai.respuesta && /S\/|\d/.test(ai.respuesta) ? null : ai.respuesta) ?? (ai.conteoQuitado ? COUNT_DROPPED_TEXT : null),
     keepPending: Boolean(ai.soloConversa) || (receiptSearch !== null && writes === 0),
+    table: ai.tabla ?? null,
   }
 }
 
+/** La boleta va siempre en A4, salvo que la persona pida ticket con esa palabra */
+function receiptFormatFor(format: ReceiptFormat | null | undefined, said: string): ReceiptFormat {
+  return format === 'TICKET' && /ticket/i.test(said) ? 'TICKET' : 'A4'
+}
+
 /** Datos de la boleta que dijo para una venta nueva */
-function saleReceipt(m: AiMovement): Pick<ProposalMovement, 'receipt' | 'wantsReceipt' | 'receiptFormat'> {
+function saleReceipt(m: AiMovement, said: string): Pick<ProposalMovement, 'receipt' | 'wantsReceipt' | 'receiptFormat'> {
   const receipt = receiptFromSaid({ institution: m.institucion, document: m.documento, address: m.direccion })
   const has = hasReceiptFields(receipt)
   return {
     receipt: has ? receipt : null,
     wantsReceipt: Boolean(m.boleta || has || m.formato),
-    receiptFormat: m.formato ?? 'A4',
+    receiptFormat: receiptFormatFor(m.formato, said),
   }
 }

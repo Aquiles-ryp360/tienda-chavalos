@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf'
-import autoTable, { type CellInput, type Table } from 'jspdf-autotable'
-import { formatMoneyPEN } from './format-money'
+import autoTable, { type Table } from 'jspdf-autotable'
+import { amountInWordsPEN, formatMoneyPEN } from './format-money'
+import { BRAND_SYMBOL_PNG, BRAND_SYMBOL_RATIO } from './brand-logo'
 import { BUSINESS_INFO, BUSINESS_PHONES_TEXT, RECEIPT_DISCLAIMER, RECEIPT_TITLE } from './business-info'
 
 /**
@@ -63,8 +64,6 @@ interface AutoTableDocument extends jsPDF {
   lastAutoTable?: Table
 }
 
-type TotalsRow = [CellInput, CellInput]
-
 /**
  * Helper: redondea a 2 decimales
  */
@@ -111,18 +110,6 @@ function formatQty(q: number): string {
     .replace(/\.?0+$/, '') // quita ceros finales
 }
 
-/**
- * Evita que el contenido choque con el footer o se salga
- */
-function ensureSpace(doc: jsPDF, yPos: number, minSpace: number, topY = 18): number {
-  const pageH = doc.internal.pageSize.getHeight()
-  if (yPos + minSpace > pageH - 20) {
-    doc.addPage()
-    return topY
-  }
-  return yPos
-}
-
 function getLastAutoTableFinalY(doc: jsPDF): number {
   return (doc as AutoTableDocument).lastAutoTable?.finalY ?? 0
 }
@@ -137,8 +124,29 @@ export function generateSalePDF(sale: SaleData, options?: PDFOptions): jsPDF {
   return generateA4PDF(sale)
 }
 
+/** Colores de la marca (los del logo) */
+const BRAND = {
+  slate: [74, 96, 109] as [number, number, number],
+  orange: [255, 132, 73] as [number, number, number],
+  soft: [246, 248, 249] as [number, number, number],
+  line: [221, 226, 230] as [number, number, number],
+  muted: [110, 122, 130] as [number, number, number],
+}
+
+/** "EFECTIVO" → "Efectivo" */
+function paymentLabel(method: string | null | undefined): string {
+  const m = (method ?? '').trim().toLowerCase()
+  return m ? m.charAt(0).toUpperCase() + m.slice(1) : ''
+}
+
+/** Solo los datos que tienen algo (así no se llena la boleta de "S/N") */
+function filled(rows: Array<[string, string | null | undefined]>): Array<[string, string]> {
+  return rows.filter((r): r is [string, string] => Boolean(r[1]?.toString().trim())).map(([k, v]) => [k, v.trim()])
+}
+
 /**
- * Genera PDF en formato A4 (vertical)
+ * Genera PDF en formato A4 (vertical): logo y datos de la tienda arriba,
+ * recuadro con el número, cliente, detalle, total en letras y pie.
  */
 function generateA4PDF(sale: SaleData): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
@@ -147,287 +155,209 @@ function generateA4PDF(sale: SaleData): jsPDF {
   const pageHeight = doc.internal.pageSize.getHeight()
   const margin = 15
   const contentWidth = pageWidth - 2 * margin
-  let yPos = 18
+  const footerTop = pageHeight - 22
+  let yPos = 14
 
   // ==================== ENCABEZADO ====================
-  doc.setFontSize(22)
-  doc.setFont('helvetica', 'bold')
-  doc.text('FERRETERÍA CHAVALOS', pageWidth / 2, yPos, { align: 'center' })
-  yPos += 6
-
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'normal')
-  doc.text(`Dirección: ${BUSINESS_INFO.address}`, pageWidth / 2, yPos, { align: 'center' })
-  yPos += 4
-  doc.text(`Teléfono: ${BUSINESS_PHONES_TEXT}`, pageWidth / 2, yPos, { align: 'center' })
-  yPos += 8
-
-  doc.setDrawColor(0, 0, 0)
-  doc.setLineWidth(0.5)
-  doc.line(margin, yPos, pageWidth - margin, yPos)
-  yPos += 7
-
-  doc.setFontSize(16)
-  doc.setFont('helvetica', 'bold')
-  doc.text(RECEIPT_TITLE, pageWidth / 2, yPos, { align: 'center' })
-  yPos += 5
-
-  doc.setFontSize(8)
-  doc.setFont('helvetica', 'italic')
-  doc.setTextColor(100, 100, 100)
-  doc.text('(Documento interno - No válido para efectos tributarios)', pageWidth / 2, yPos, {
-    align: 'center',
-  })
-  doc.setTextColor(0, 0, 0)
-  yPos += 8
-
-  // ==================== INFO DE VENTA (AUTO TABLE) ====================
-  yPos = ensureSpace(doc, yPos, 22)
-
-  const dateStr = formatDateTime(sale.createdAt)
-
-  autoTable(doc, {
-    startY: yPos,
-    theme: 'grid',
-    margin: { left: margin, right: margin },
-    tableWidth: contentWidth,
-    styles: {
-      font: 'helvetica',
-      fontSize: 9,
-      cellPadding: 2,
-      overflow: 'linebreak',
-      lineColor: [220, 220, 220],
-      lineWidth: 0.1,
-      valign: 'middle',
-    },
-    body: [
-      [
-        { content: 'N° Venta:', styles: { fontStyle: 'bold' } },
-        { content: txt(sale.saleNumber) },
-        { content: 'Fecha:', styles: { fontStyle: 'bold' } },
-        { content: txt(dateStr) },
-      ],
-      [
-        { content: 'Atendido por:', styles: { fontStyle: 'bold' } },
-        { content: txt(sale.user?.fullName), colSpan: 3 },
-      ],
-    ],
-    columnStyles: {
-      0: { cellWidth: 22 },
-      1: { cellWidth: 58 },
-      2: { cellWidth: 16 },
-      3: { cellWidth: contentWidth - (22 + 58 + 16) },
-    },
-  })
-
-  yPos = getLastAutoTableFinalY(doc) + 8
-
-  // ==================== DATOS DEL CLIENTE ====================
-  yPos = ensureSpace(doc, yPos, 30)
-
-  doc.setFontSize(10)
-  doc.setFont('helvetica', 'bold')
-  doc.text('DATOS DEL CLIENTE', margin, yPos)
-  yPos += 4
-
-  const customerText = txt(sale.customerName)
-  const institutionText = txt(sale.institutionName)
-  const docTypeLabel = txt(sale.customerDocType || 'DNI')
-  const docNumberText = txt(sale.customerDocNumber)
-  const addressText = txt(sale.customerAddress)
-  const paymentText = txt(sale.paymentMethod)
-
-  autoTable(doc, {
-    startY: yPos,
-    theme: 'grid',
-    margin: { left: margin, right: margin },
-    tableWidth: contentWidth,
-    styles: {
-      font: 'helvetica',
-      fontSize: 9,
-      cellPadding: 2,
-      overflow: 'linebreak',
-      valign: 'middle',
-      lineColor: [220, 220, 220],
-      lineWidth: 0.1,
-    },
-    body: [
-      [
-        { content: 'Cliente:', styles: { fontStyle: 'bold' } },
-        { content: customerText },
-        { content: 'Institución/Empresa:', styles: { fontStyle: 'bold' } },
-        { content: institutionText },
-      ],
-      [
-        { content: `${docTypeLabel}:`, styles: { fontStyle: 'bold' } },
-        { content: docNumberText },
-        { content: 'Método de Pago:', styles: { fontStyle: 'bold' } },
-        { content: paymentText },
-      ],
-      [
-        { content: 'Dirección:', styles: { fontStyle: 'bold' } },
-        { content: addressText, colSpan: 3 },
-      ],
-    ],
-    columnStyles: {
-      0: { cellWidth: 28 },
-      1: { cellWidth: 55 },
-      2: { cellWidth: 35 },
-      3: { cellWidth: contentWidth - (28 + 55 + 35) },
-    },
-  })
-
-  yPos = getLastAutoTableFinalY(doc) + 8
-
-  // ==================== DETALLE ====================
-  yPos = ensureSpace(doc, yPos, 30)
-
-  doc.setFontSize(10)
-  doc.setFont('helvetica', 'bold')
-  doc.text('DETALLE', margin, yPos)
-  yPos += 6
-
-  const tableData = sale.items.map((item) => {
-    const qty = num(item.soldQty)
-    const qtyStr = formatQty(qty)
-
-    let description = txt(item.product?.name)
-    if (item.presentation?.name) {
-      description += ` (${txt(item.presentation.name)})`
-    }
-
-    return [
-      qtyStr,
-      txt(item.soldUnit),
-      description,
-      formatMoneyPEN(to2(num(item.unitPrice))),
-      formatMoneyPEN(to2(num(item.subtotal))),
-    ]
-  })
-
-  autoTable(doc, {
-    startY: yPos,
-    head: [['Cant.', 'U.M.', 'Descripción', 'P. Unit', 'Importe']],
-    body: tableData,
-    theme: 'grid',
-    margin: { left: margin, right: margin },
-    styles: {
-      overflow: 'linebreak',
-      cellPadding: 2,
-      fontSize: 9,
-      lineColor: [220, 220, 220],
-      lineWidth: 0.1,
-      valign: 'top',
-    },
-    headStyles: {
-      fillColor: [60, 60, 60],
-      textColor: 255,
-      fontStyle: 'bold',
-      fontSize: 9,
-      halign: 'center',
-      cellPadding: 3,
-    },
-    alternateRowStyles: { fillColor: [248, 248, 248] },
-    columnStyles: {
-      0: { cellWidth: 18, halign: 'center' },
-      1: { cellWidth: 20, halign: 'center' },
-      2: { cellWidth: 80, halign: 'left' },
-      3: { cellWidth: 30, halign: 'right' },
-      4: { cellWidth: 30, halign: 'right' },
-    },
-  })
-
-  yPos = getLastAutoTableFinalY(doc) + 8
-
-  // ==================== TOTALES (autoTable para que quede fino) ====================
-  yPos = ensureSpace(doc, yPos, 26)
-
-  const totalsBoxWidth = 70
-  const totalsX = pageWidth - margin - totalsBoxWidth
-
-  const taxNum = to2(num(sale.tax))
-  const rows: TotalsRow[] = [
-    [
-      { content: 'Subtotal:', styles: { fontStyle: 'normal' } },
-      { content: formatMoneyPEN(to2(num(sale.subtotal))), styles: { halign: 'right' } },
-    ],
-  ]
-
-  if (taxNum > 0) {
-    rows.push([
-      { content: 'IGV (18%):', styles: { fontStyle: 'normal' } },
-      { content: formatMoneyPEN(taxNum), styles: { halign: 'right' } },
-    ])
+  const logoH = 22
+  const logoW = logoH * BRAND_SYMBOL_RATIO
+  try {
+    doc.addImage(BRAND_SYMBOL_PNG, 'PNG', margin, yPos, logoW, logoH)
+  } catch {
+    // Sin logo el resto de la boleta sale igual
   }
 
-  rows.push([
-    { content: 'TOTAL:', styles: { fontStyle: 'bold', fontSize: 11 } },
-    {
-      content: formatMoneyPEN(to2(num(sale.total))),
-      styles: { fontStyle: 'bold', fontSize: 11, halign: 'right' },
-    },
+  const textX = margin + logoW + 5
+  doc.setTextColor(...BRAND.slate)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(18)
+  doc.text(BUSINESS_INFO.name, textX, yPos + 8)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9)
+  doc.setTextColor(...BRAND.muted)
+  doc.text(BUSINESS_INFO.address, textX, yPos + 14)
+  doc.text(`Tel.: ${BUSINESS_PHONES_TEXT}`, textX, yPos + 19)
+
+  // Recuadro de la boleta, a la derecha
+  const boxW = 58
+  const boxH = 24
+  const boxX = pageWidth - margin - boxW
+  doc.setDrawColor(...BRAND.orange)
+  doc.setLineWidth(0.6)
+  doc.roundedRect(boxX, yPos - 1, boxW, boxH, 2, 2, 'S')
+  doc.setFillColor(...BRAND.orange)
+  doc.roundedRect(boxX, yPos - 1, boxW, 9, 2, 2, 'F')
+  doc.rect(boxX, yPos + 4, boxW, 4, 'F')
+  doc.setTextColor(255, 255, 255)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.text(RECEIPT_TITLE, boxX + boxW / 2, yPos + 5, { align: 'center' })
+  doc.setTextColor(...BRAND.slate)
+  doc.setFontSize(14)
+  doc.text(`N° ${txt(sale.saleNumber)}`, boxX + boxW / 2, yPos + 15.5, { align: 'center' })
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8)
+  doc.setTextColor(...BRAND.muted)
+  doc.text(formatDateTime(sale.createdAt), boxX + boxW / 2, yPos + 20.5, { align: 'center' })
+
+  yPos += logoH + 6
+  doc.setDrawColor(...BRAND.slate)
+  doc.setLineWidth(0.4)
+  doc.line(margin, yPos, pageWidth - margin, yPos)
+  yPos += 6
+
+  // ==================== CLIENTE ====================
+  const docType = txt(sale.customerDocType, 'Documento')
+  const left = filled([
+    ['Cliente', sale.customerName || 'Público en general'],
+    [docType, sale.customerDocNumber],
+    ['Dirección', sale.customerAddress],
+  ])
+  const right = filled([
+    ['Institución', sale.institutionName],
+    ['Pago', paymentLabel(sale.paymentMethod)],
+    ['Atendido por', sale.user?.fullName],
+  ])
+  const infoRows = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [
+    { content: left[i] ? `${left[i][0]}:` : '', styles: { fontStyle: 'bold' as const, textColor: BRAND.muted } },
+    { content: left[i]?.[1] ?? '' },
+    { content: right[i] ? `${right[i][0]}:` : '', styles: { fontStyle: 'bold' as const, textColor: BRAND.muted } },
+    { content: right[i]?.[1] ?? '' },
   ])
 
   autoTable(doc, {
     startY: yPos,
     theme: 'plain',
-    margin: { left: totalsX, right: margin },
-    tableWidth: totalsBoxWidth,
-    styles: { font: 'helvetica', fontSize: 10, cellPadding: 1.2 },
-    body: rows,
-    didDrawPage: () => {},
+    margin: { left: margin, right: margin },
+    tableWidth: contentWidth,
+    styles: { font: 'helvetica', fontSize: 9.5, cellPadding: { top: 1.6, bottom: 1.6, left: 3, right: 2 }, overflow: 'linebreak', textColor: [40, 40, 40], fillColor: BRAND.soft },
+    body: infoRows,
+    columnStyles: {
+      0: { cellWidth: 24 },
+      1: { cellWidth: 64 },
+      2: { cellWidth: 30 },
+      3: { cellWidth: contentWidth - (24 + 64 + 30) },
+    },
+  })
+  yPos = getLastAutoTableFinalY(doc) + 7
+
+  // ==================== DETALLE ====================
+  const tableData = sale.items.map((item, i) => {
+    let description = txt(item.product?.name)
+    if (item.presentation?.name) description += ` (${txt(item.presentation.name)})`
+    return [
+      String(i + 1),
+      description,
+      formatQty(num(item.soldQty)),
+      txt(item.soldUnit).toLowerCase(),
+      formatMoneyPEN(to2(num(item.unitPrice))),
+      formatMoneyPEN(to2(num(item.subtotal))),
+    ]
   })
 
-  yPos = getLastAutoTableFinalY(doc) + 8
+  // Anchos que suman justo el ancho útil (180 mm)
+  const W = { n: 9, qty: 16, unit: 20, price: 26, amount: 28 }
+  const descW = contentWidth - (W.n + W.qty + W.unit + W.price + W.amount)
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [['N°', 'Descripción', 'Cant.', 'Unidad', 'P. unit.', 'Importe']],
+    body: tableData,
+    theme: 'striped',
+    margin: { left: margin, right: margin, bottom: pageHeight - footerTop + 4 },
+    tableWidth: contentWidth,
+    styles: { font: 'helvetica', fontSize: 9.5, cellPadding: 2.4, overflow: 'linebreak', valign: 'middle', textColor: [40, 40, 40] },
+    headStyles: { fillColor: BRAND.slate, textColor: 255, fontStyle: 'bold', halign: 'center', fontSize: 9 },
+    alternateRowStyles: { fillColor: BRAND.soft },
+    columnStyles: {
+      0: { cellWidth: W.n, halign: 'center', textColor: BRAND.muted },
+      1: { cellWidth: descW, halign: 'left' },
+      2: { cellWidth: W.qty, halign: 'center' },
+      3: { cellWidth: W.unit, halign: 'center' },
+      4: { cellWidth: W.price, halign: 'right' },
+      5: { cellWidth: W.amount, halign: 'right', fontStyle: 'bold' },
+    },
+    didDrawCell: (data) => {
+      // Línea fina bajo cada fila (en la última celda, para que nada la tape)
+      if (data.section === 'body' && data.column.index === 5) {
+        doc.setDrawColor(...BRAND.line)
+        doc.setLineWidth(0.2)
+        doc.line(margin, data.cell.y + data.cell.height, pageWidth - margin, data.cell.y + data.cell.height)
+      }
+    },
+  })
+  yPos = getLastAutoTableFinalY(doc) + 6
+
+  // ==================== TOTALES ====================
+  if (yPos + 30 > footerTop) {
+    doc.addPage()
+    yPos = 18
+  }
+  const totalsW = 74
+  const totalsX = pageWidth - margin - totalsW
+  const taxNum = to2(num(sale.tax))
+  const subtotalNum = to2(num(sale.subtotal))
+  const totalNum = to2(num(sale.total))
+
+  doc.setFontSize(9.5)
+  doc.setFont('helvetica', 'normal')
+  doc.setTextColor(...BRAND.muted)
+  const smallRow = (label: string, value: string) => {
+    doc.text(label, totalsX + 3, yPos)
+    doc.text(value, pageWidth - margin - 3, yPos, { align: 'right' })
+    yPos += 5
+  }
+  if (taxNum > 0 || Math.abs(subtotalNum - totalNum) > 0.004) {
+    smallRow('Subtotal', formatMoneyPEN(subtotalNum))
+    if (taxNum > 0) smallRow('IGV (18%)', formatMoneyPEN(taxNum))
+  }
+  doc.setFillColor(...BRAND.orange)
+  doc.roundedRect(totalsX, yPos - 1, totalsW, 10, 1.5, 1.5, 'F')
+  doc.setTextColor(255, 255, 255)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(12)
+  doc.text('TOTAL', totalsX + 4, yPos + 5.6)
+  doc.text(formatMoneyPEN(totalNum), pageWidth - margin - 4, yPos + 5.6, { align: 'right' })
+
+  // Monto en letras, a la izquierda del total
+  doc.setTextColor(...BRAND.slate)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(8.5)
+  const words = doc.splitTextToSize(`SON: ${amountInWordsPEN(totalNum)}`, totalsX - margin - 6)
+  doc.text(words, margin, yPos + 5.6 - (words.length - 1) * 1.8)
+  yPos += 18
 
   // ==================== OBSERVACIONES ====================
   const obs = (sale.observations ?? '').toString().trim()
   if (obs.length) {
-    yPos = ensureSpace(doc, yPos, 25)
-
-    doc.setFontSize(10)
-    doc.setFont('helvetica', 'bold')
-    doc.text('OBSERVACIONES', margin, yPos)
-    yPos += 4
-
     autoTable(doc, {
       startY: yPos,
-      theme: 'grid',
-      margin: { left: margin, right: margin },
+      theme: 'plain',
+      margin: { left: margin, right: margin, bottom: pageHeight - footerTop + 4 },
       tableWidth: contentWidth,
-      styles: {
-        font: 'helvetica',
-        fontSize: 9,
-        cellPadding: 3,
-        overflow: 'linebreak',
-        valign: 'top',
-        fillColor: [255, 250, 240],
-        lineColor: [220, 220, 220],
-        lineWidth: 0.1,
-      },
-      body: [[{ content: obs }]],
+      styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, overflow: 'linebreak', fillColor: [255, 246, 238], textColor: [60, 60, 60] },
+      body: [[{ content: `Observaciones: ${obs}` }]],
     })
-
-    yPos = getLastAutoTableFinalY(doc) + 6
   }
 
-  // ==================== PIE DE PÁGINA ====================
-  // Si por alguna razón el contenido llegó muy abajo, movemos a otra página
-  if (yPos > pageHeight - 30) {
-    doc.addPage()
+  // ==================== PIE (en cada hoja) ====================
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    doc.setDrawColor(...BRAND.orange)
+    doc.setLineWidth(0.6)
+    doc.line(margin, footerTop, pageWidth - margin, footerTop)
+    doc.setTextColor(...BRAND.slate)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
+    doc.text('¡Gracias por su compra!', pageWidth / 2, footerTop + 6, { align: 'center' })
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(...BRAND.muted)
+    doc.text(RECEIPT_DISCLAIMER, pageWidth / 2, footerTop + 10.5, { align: 'center' })
+    if (pages > 1) doc.text(`Hoja ${i} de ${pages}`, pageWidth - margin, footerTop + 10.5, { align: 'right' })
   }
-
-  const footerY = doc.internal.pageSize.getHeight() - 20
-
-  doc.setFontSize(10)
-  doc.setFont('helvetica', 'italic')
-  doc.text('¡Gracias por su compra!', pageWidth / 2, footerY, { align: 'center' })
-
-  doc.setFontSize(8)
-  doc.setFont('helvetica', 'normal')
-  doc.text(RECEIPT_DISCLAIMER, pageWidth / 2, footerY + 5, {
-    align: 'center',
-  })
+  doc.setTextColor(0, 0, 0)
 
   return doc
 }
