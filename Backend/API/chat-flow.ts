@@ -316,8 +316,6 @@ export interface Evaluation {
   summary: string
   /** lo que se pregunta ahora (o null si está listo) */
   question: string | null
-  /** productos parecidos entre los que hay que elegir (van en tabla si son 2 o más) */
-  choices?: CatalogProduct[]
   buttons: ChatButton[][]
   awaiting: Awaiting
 }
@@ -485,7 +483,9 @@ export function summaryRich(s: ChatState, p: Proposal): string {
     L.push(`**${mdEscape(m.head)}**`)
     const rows = m.items.filter((i) => i.cells)
     if (rows.length) {
-      L.push('', ...mdTable(m.columns, rows.map((r) => r.cells!)), '')
+      L.push('', `| ${m.columns.join(' | ')} |`, `|:--|${m.columns.slice(1).map(() => '--:').join('|')}|`)
+      for (const r of rows) L.push(`| ${r.cells!.map(mdEscape).join(' | ')} |`)
+      L.push('')
     }
     for (const i of m.items.filter((x) => !x.cells)) L.push(mdEscape(i.line))
     for (const a of m.after) L.push(a.startsWith('Total:') ? `**${mdEscape(a)}**` : mdEscape(a))
@@ -524,15 +524,6 @@ export function mdEscape(t: string) {
   return t.replace(/([\\*_`[\]|<>])/g, '\\$1')
 }
 
-/** Tabla Markdown: la primera columna a la izquierda, las demás a la derecha */
-function mdTable(columns: string[], rows: string[][]): string[] {
-  return [
-    `| ${columns.join(' | ')} |`,
-    `|:--|${columns.slice(1).map(() => '--:').join('|')}|`,
-    ...rows.map((r) => `| ${r.map(mdEscape).join(' | ')} |`),
-  ]
-}
-
 /** Filas de la tabla de precios: producto, precio por su unidad y cuánto hay */
 function priceRows(prod: CatalogProduct): string[][] {
   const rows = [[prod.name, `${prod.basePrice.toFixed(2)} / ${unitShort(prod.unit)}`, `${fmtQty(round3(prod.stock))} ${unitShort(prod.unit)}`]]
@@ -541,19 +532,6 @@ function priceRows(prod: CatalogProduct): string[][] {
     rows.push([`↳ ${pr.name.toLowerCase()} de ${fmtQty(pr.factor)}`, `${pr.price.toFixed(2)} / ${unitShort(pr.unit)}`, `${fmtQty(n)} ${unitShort(pr.unit)}`])
   }
   return rows
-}
-
-const PRICE_COLUMNS = ['Producto', 'Precio S/', 'Hay']
-
-/** Opciones para elegir entre parecidos, numeradas como los botones */
-export function choicesRich(candidates: CatalogProduct[]): string {
-  return mdTable(
-    PRICE_COLUMNS,
-    candidates.map((c, i) => {
-      const [name, ...rest] = priceRows(c)[0]
-      return [`${i + 1}. ${name}`, ...rest]
-    })
-  ).join('\n')
 }
 
 /** Consultas de precio como tablas Markdown (Telegram las dibuja como tabla) */
@@ -565,7 +543,9 @@ export function lookupRich(p: Proposal): string {
       continue
     }
     L.push(`🔎 **${mdEscape(l.query.charAt(0).toUpperCase() + l.query.slice(1))}**`, '')
-    L.push(...mdTable(PRICE_COLUMNS, l.products.slice(0, 8).flatMap(priceRows)))
+    L.push('| Producto | Precio S/ | Hay |', '|:--|--:|--:|')
+    for (const prod of l.products.slice(0, 8))
+      for (const r of priceRows(prod)) L.push(`| ${r.map(mdEscape).join(' | ')} |`)
     const rel = (l.related ?? []).slice(0, 4)
     if (rel.length) {
       L.push('', '**También tenemos:**')
@@ -671,25 +651,18 @@ function lookupText(p: Proposal): string {
   return L.join('\n')
 }
 
-/** Botón de una opción: con número cuando también va la tabla, para ubicarla */
-function choiceLabel(c: CatalogProduct, i: number, total: number) {
-  const label = `${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`
-  return cut(total >= 2 ? `${i + 1}. ${label}` : label, 60)
-}
-
 export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   const p = s.proposal
   const none: Evaluation = { ready: false, hasContent: false, summary: '', question: null, buttons: [], awaiting: null }
   if (!p || !hasContent(p)) return none
   const summary = summaryText(s, p)
-  const ask = (question: string, buttons: ChatButton[][], awaiting: Awaiting = null, choices?: CatalogProduct[]): Evaluation => ({
+  const ask = (question: string, buttons: ChatButton[][], awaiting: Awaiting = null): Evaluation => ({
     ready: false,
     hasContent: true,
     summary,
     question,
     buttons: [...buttons, [CANCEL]],
     awaiting,
-    ...(choices ? { choices } : {}),
   })
   const all = entries(p)
 
@@ -697,16 +670,18 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   const pick = all.find((e) => e.it.status === 'elegir')
   if (pick) {
     const it = pick.it
-    const shown = it.candidates.slice(0, 8)
-    const rows = shown.map((c, i) => [{ label: choiceLabel(c, i, shown.length), data: `c:${it.key}:${i}` }])
+    const rows = it.candidates.slice(0, 8).map((c, i) => [
+      { label: cut(`${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`, 60), data: `c:${it.key}:${i}` },
+    ])
     rows.push([{ label: 'Ninguno de estos', data: `z:${it.key}` }])
-    return ask(it.ask || `¿Cuál es “${cut(it.said, 60)}”?`, rows, null, shown)
+    return ask(it.ask || `¿Cuál es “${cut(it.said, 60)}”?`, rows)
   }
   const pc = p.priceChanges.find((c) => !c.product)
   if (pc) {
-    const shown = pc.candidates.slice(0, 8)
-    const rows = shown.map((c, i) => [{ label: choiceLabel(c, i, shown.length), data: `q:${pc.key}:${i}` }])
-    return ask('¿A cuál le cambio el precio?', rows, null, shown)
+    const rows = pc.candidates
+      .slice(0, 8)
+      .map((c, i) => [{ label: cut(`${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`, 60), data: `q:${pc.key}:${i}` }])
+    return ask('¿A cuál le cambio el precio?', rows)
   }
   // 2. No encontrado
   const missing = all.find((e) => e.it.status === 'no_encontrado')
@@ -818,12 +793,6 @@ class Parts {
       this.tables = true
     } else this.rich.push(mdEscape(summary))
   }
-  /** Opciones parecidas: con 2 o más van en tabla (solo en el formato con tablas; el texto ya tiene los botones) */
-  addChoices(choices: CatalogProduct[] | undefined) {
-    if (!choices || choices.length < 2) return
-    this.rich.push(choicesRich(choices))
-    this.tables = true
-  }
   reply(buttons?: ChatButton[][]): ChatReply {
     return {
       text: this.text.join('\n\n'),
@@ -853,7 +822,6 @@ export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []
     parts.add('¿Lo guardo?')
   } else if (ev.question) {
     parts.add(ev.question)
-    parts.addChoices(ev.choices)
   }
   return parts.reply(ev.buttons)
 }
