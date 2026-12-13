@@ -137,6 +137,20 @@ export async function typing(chatId: number | string, action: 'typing' | 'record
   await tg('sendChatAction', { chat_id: chatId, action }).catch(() => undefined)
 }
 
+/**
+ * Muestra "escribiendo…" mientras corre el trabajo. Telegram lo borra a los
+ * 5 segundos, así que se repite cada 4 hasta que haya respuesta.
+ */
+export async function whileTyping<T>(chatId: number | string, work: () => Promise<T>): Promise<T> {
+  void typing(chatId)
+  const timer = setInterval(() => void typing(chatId), 4000)
+  try {
+    return await work()
+  } finally {
+    clearInterval(timer)
+  }
+}
+
 /** Descarga un archivo (nota de voz). Telegram deja bajar hasta 20 MB. */
 export async function downloadFile(fileId: string): Promise<{ blob: Blob; path: string }> {
   const file = await tg<{ file_path?: string; file_size?: number }>('getFile', { file_id: fileId })

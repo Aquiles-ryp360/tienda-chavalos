@@ -14,6 +14,8 @@ import { hasReceiptFields, receiptFromSaid, type ReceiptFields, type ReceiptForm
  *    que vuelve a validar todo con createEntry, createSale o createStockOutflow).
  *
  * La clave va en la variable de entorno GROQ_API_KEY. Opcional: GROQ_MODEL.
+ * El texto lo interpreta primero Gemini (GEMINI_API_KEY; opcional GEMINI_MODEL).
+ * Si Gemini falta, falla o está saturado, sigue Groq como antes.
  */
 
 const GROQ_BASE = 'https://api.groq.com/openai/v1'
@@ -21,6 +23,9 @@ const DEFAULT_CHAT_MODEL = 'openai/gpt-oss-120b'
 /** Otro modelo de Groq con su propio límite por minuto: se usa si el principal está al límite */
 const FALLBACK_CHAT_MODEL = 'openai/gpt-oss-20b'
 const TRANSCRIBE_MODEL = 'whisper-large-v3-turbo'
+/** Gemini por su entrada compatible con OpenAI: mismo formato de mensajes que Groq */
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai'
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen'
 
 export type AssistantType = 'ENTRADA' | 'VENTA' | 'SALIDA'
 export type AssistantPayment = 'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA'
@@ -794,9 +799,84 @@ export function retryAfterSeconds(raw: string): number | null {
   return (m[1] ? parseInt(m[1], 10) * 60 : 0) + secs
 }
 
+type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+type ChatProvider = 'gemini' | 'groq'
+interface ChatAnswer {
+  status: number
+  ok: boolean
+  raw: string
+  model: string
+  provider: ChatProvider
+}
+
+function geminiKey(): string | null {
+  return process.env.GEMINI_API_KEY?.trim() || null
+}
+
+/**
+ * Una llamada de chat a Gemini o a Groq (ambos aceptan el formato de OpenAI).
+ * Gemini pide un solo mensaje de sistema al inicio: se juntan ahí.
+ */
+async function chatCompletion(
+  provider: ChatProvider,
+  model: string,
+  messages: ChatMessage[],
+  timeoutMs: number
+): Promise<ChatAnswer> {
+  const key = provider === 'gemini' ? geminiKey() : groqKey()
+  const base = provider === 'gemini' ? GEMINI_BASE : GROQ_BASE
+  const msgs =
+    provider === 'gemini'
+      ? [
+          { role: 'system', content: messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n') },
+          ...messages.filter((m) => m.role !== 'system'),
+        ]
+      : messages
+  const body = {
+    model,
+    messages: msgs,
+    response_format: { type: 'json_object' },
+    // Con estos valores se probó cada modelo con las frases de la tienda
+    ...(provider === 'gemini'
+      ? { reasoning_effort: 'low', max_tokens: 2500 }
+      : { reasoning_effort: 'medium', max_completion_tokens: 2500 }),
+  }
+  try {
+    const res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const raw = await res.text().catch(() => '')
+    return { status: res.status, ok: res.ok, raw, model, provider }
+  } catch (error) {
+    // Tiempo agotado o sin red: se trata como una respuesta fallida
+    if (provider === 'groq') throw error
+    return { status: 0, ok: false, raw: String(error).slice(0, 200), model, provider }
+  }
+}
+
+/** Saca el texto de la respuesta y deja en los registros cuánto gastó */
+function completionContent(r: ChatAnswer, extra: Record<string, unknown>): unknown {
+  try {
+    const data = JSON.parse(r.raw) as {
+      choices?: Array<{ message?: { content?: unknown } }>
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
+    }
+    console.info('[asistente] tokens', {
+      modelo: r.model,
+      entrada: data.usage?.prompt_tokens ?? null,
+      salida: data.usage?.completion_tokens ?? null,
+      ...extra,
+    })
+    return data.choices?.[0]?.message?.content
+  } catch {
+    return null
+  }
+}
+
 export async function interpretText(text: string, catalog: CatalogProduct[], history: ChatTurn[] = []): Promise<AiResult> {
-  const key = groqKey()
-  const model = process.env.GROQ_MODEL?.trim() || DEFAULT_CHAT_MODEL
   const ctx = promptContext(text, catalog, history)
   const hints = hintsForPrompt(text, catalog)
   const system = [
@@ -807,30 +887,34 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
   ]
     .filter(Boolean)
     .join('\n\n')
-
-  const bodyFor = (m: string) => ({
-    model: m,
-    messages: [
-      { role: 'system', content: system },
-      ...ctx.history.map((t) => ({ role: t.role, content: t.content })),
-      ...(hints ? [{ role: 'system', content: hints }] : []),
-      { role: 'user', content: text },
-    ],
-    response_format: { type: 'json_object' },
-    reasoning_effort: 'medium',
-    max_completion_tokens: 2500,
-  })
-
-  const call = async (m: string, timeoutMs = 30_000) => {
-    const res = await fetch(`${GROQ_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(bodyFor(m)),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    const raw = await res.text().catch(() => '')
-    return { status: res.status, ok: res.ok, raw, model: m }
+  const messages: ChatMessage[] = [
+    { role: 'system', content: system },
+    ...ctx.history.map((t) => ({ role: t.role, content: t.content })),
+    ...(hints ? [{ role: 'system' as const, content: hints }] : []),
+    { role: 'user', content: text },
+  ]
+  const hadPending = ctx.history.some((t) => PENDING_RE.test(t.content))
+  const logExtra = { productos: ctx.indices.length, temaNuevo: ctx.newTopic }
+  const finish = (r: ChatAnswer) => {
+    const result = parseContent(completionContent(r, logExtra))
+    if (!result) return null
+    logChoices(result, catalog)
+    return guardWrites(result, text, hadPending)
   }
+
+  // 1. Gemini: entiende mejor. Si falta su clave, falla o se satura, sigue Groq.
+  if (geminiKey()) {
+    const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
+    // 20 s como máximo, para que Groq aún alcance a responder dentro del minuto
+    const g = await chatCompletion('gemini', model, messages, 20_000)
+    const result = g.ok ? finish(g) : null
+    if (result) return result
+    console.warn('[asistente] Gemini no sirvió; sigo con Groq', g.status, g.ok ? 'formato inesperado' : g.raw.slice(0, 200))
+  }
+
+  // 2. Groq, con reintento ante el límite por minuto
+  const model = process.env.GROQ_MODEL?.trim() || DEFAULT_CHAT_MODEL
+  const call = (m: string, timeoutMs = 30_000) => chatCompletion('groq', m, messages, timeoutMs)
 
   let r = await call(model)
   // Límite por minuto: esperar lo que pide Groq (si es poco) y probar una vez más
@@ -853,7 +937,7 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
     try {
       const err = JSON.parse(r.raw) as { error?: { failed_generation?: unknown } }
       const recovered = parseContent(err.error?.failed_generation)
-      if (recovered) return guardWrites(recovered, text, ctx.history.some((t) => PENDING_RE.test(t.content)))
+      if (recovered) return guardWrites(recovered, text, hadPending)
     } catch {
       // seguir con el reintento
     }
@@ -861,30 +945,12 @@ export async function interpretText(text: string, catalog: CatalogProduct[], his
   }
   if (!r.ok) groqFailureFrom(r.status, r.raw)
 
-  let content: unknown = null
-  try {
-    const data = JSON.parse(r.raw) as {
-      choices?: Array<{ message?: { content?: unknown } }>
-      usage?: { prompt_tokens?: number; completion_tokens?: number }
-    }
-    content = data.choices?.[0]?.message?.content
-    console.info('[asistente] tokens', {
-      modelo: r.model,
-      entrada: data.usage?.prompt_tokens ?? null,
-      salida: data.usage?.completion_tokens ?? null,
-      productos: ctx.indices.length,
-      temaNuevo: ctx.newTopic,
-    })
-  } catch {
-    content = null
-  }
-  const result = parseContent(content)
+  const result = finish(r)
   if (!result) {
     console.error('[asistente] Respuesta de IA con formato inesperado')
     throw new AssistantError('No pude entender bien. Intenta decirlo de otra forma.', 502, 'BAD_AI_OUTPUT')
   }
-  logChoices(result, catalog)
-  return guardWrites(result, text, ctx.history.some((t) => PENDING_RE.test(t.content)))
+  return result
 }
 
 /** Deja en los registros qué producto eligió la IA para cada cosa (para revisar fallos) */
