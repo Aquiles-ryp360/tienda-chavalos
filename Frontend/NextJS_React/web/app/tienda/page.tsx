@@ -1,14 +1,14 @@
 import Link from 'next/link'
+import { formatMoneyPEN } from '@/lib/format-money'
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
 import { inOrder, rankedProductIds } from '@backend/API/product-search'
 import styles from './tienda.module.css'
 import { SearchInput } from './SearchInput'
 
-// Formato de precio en córdobas nicaragüenses
+// Precio en soles, con el mismo formato que el resto de la app (S/ 0.00)
 function formatPrice(price: unknown): string {
-  const n = Number(price)
-  return `C$ ${n.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return formatMoneyPEN(Number(price))
 }
 
 async function ProductGrid({ q }: { q: string }) {

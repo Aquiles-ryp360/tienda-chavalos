@@ -13,7 +13,7 @@ export default function TiendaLayout({ children }: { children: React.ReactNode }
       <header className={styles.header}>
         <div className={styles.headerInner}>
           <Link href="/tienda" className={styles.logo}>
-            <span className={styles.logoIcon}>🔧</span>
+            <img src="/brand/chavalos-simbolo.png" alt="" width={40} height={40} className={styles.logoIcon} />
             <div className={styles.logoText}>
               <span className={styles.logoName}>Ferretería Chavalos</span>
               <span className={styles.logoTagline}>Catálogo de productos</span>

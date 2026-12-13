@@ -41,7 +41,8 @@ export function Header({ user }: HeaderProps) {
     <header className={styles.header}>
       <div className={styles.container}>
         <Link href="/dashboard" className={styles.brand}>
-          🔧 Ferretería Chavalos
+          <img src="/brand/chavalos-simbolo.png" alt="" width={36} height={36} className={styles.brandLogo} />
+          <span>Ferretería Chavalos</span>
         </Link>
 
         {/* Desktop Navigation - Oculto en móvil */}

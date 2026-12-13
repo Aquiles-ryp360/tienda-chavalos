@@ -1,4 +1,5 @@
 import { formatMoneyPEN } from '@/lib/format-money'
+import { BUSINESS_INFO, BUSINESS_PHONES_TEXT } from '@/lib/business-info'
 import styles from './receiptPreview.module.css'
 
 interface ReceiptPreviewProps {
@@ -40,9 +41,9 @@ export function ReceiptPreview({ sale }: ReceiptPreviewProps) {
     <div className={styles.preview}>
       {/* Encabezado */}
       <div className={styles.header}>
-        <h2 className={styles.businessName}>FERRETERÍA CHAVALOS</h2>
-        <p className={styles.businessInfo}>Dirección: Av. Principal #123, Ciudad</p>
-        <p className={styles.businessInfo}>Teléfono: (505) 1234-5678</p>
+        <h2 className={styles.businessName}>{BUSINESS_INFO.name}</h2>
+        <p className={styles.businessInfo}>Dirección: {BUSINESS_INFO.address}</p>
+        <p className={styles.businessInfo}>Teléfono: {BUSINESS_PHONES_TEXT}</p>
       </div>
 
       <h3 className={styles.title}>NOTA DE VENTA</h3>

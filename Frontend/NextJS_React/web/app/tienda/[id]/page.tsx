@@ -1,13 +1,14 @@
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
+import { formatMoneyPEN } from '@/lib/format-money'
 import type { Metadata } from 'next'
 import { prisma } from '@/lib/prisma'
 import styles from '../tienda.module.css'
 import { ForumSection } from './ForumSection'
 
+// Precio en soles, con el mismo formato que el resto de la app (S/ 0.00)
 function formatPrice(price: unknown): string {
-  const n = Number(price)
-  return `C$ ${n.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return formatMoneyPEN(Number(price))
 }
 
 // Metadata dinámica para SEO

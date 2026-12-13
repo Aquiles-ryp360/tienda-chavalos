@@ -71,3 +71,7 @@ Thumbs.db
 witch master
 *.jpeg
 *.png
+# Logo e iconos de la app web (excepción a *.png)
+!Frontend/NextJS_React/web/public/brand/*.png
+!Frontend/NextJS_React/web/app/icon.png
+!Frontend/NextJS_React/web/app/apple-icon.png

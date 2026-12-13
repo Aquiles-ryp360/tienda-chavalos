@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf'
 import autoTable, { type CellInput, type Table } from 'jspdf-autotable'
 import { formatMoneyPEN } from './format-money'
+import { BUSINESS_INFO, BUSINESS_PHONES_TEXT } from './business-info'
 
 /**
  * Datos de la venta para generar PDF
@@ -142,9 +143,9 @@ function generateA4PDF(sale: SaleData): jsPDF {
 
   doc.setFontSize(9)
   doc.setFont('helvetica', 'normal')
-  doc.text('Dirección: Jr. Libertad 121, Limbani', pageWidth / 2, yPos, { align: 'center' })
+  doc.text(`Dirección: ${BUSINESS_INFO.address}`, pageWidth / 2, yPos, { align: 'center' })
   yPos += 4
-  doc.text('Teléfono: +51 965 470 064 / +51 965 777 130', pageWidth / 2, yPos, { align: 'center' })
+  doc.text(`Teléfono: ${BUSINESS_PHONES_TEXT}`, pageWidth / 2, yPos, { align: 'center' })
   yPos += 8
 
   doc.setDrawColor(0, 0, 0)
@@ -451,10 +452,13 @@ function generateTicketPDF(sale: SaleData): jsPDF {
 
   doc.setFontSize(8)
   doc.setFont('helvetica', 'normal')
-  doc.text('Av. Principal #123', pageWidth / 2, yPos, { align: 'center' })
+  doc.text(BUSINESS_INFO.address, pageWidth / 2, yPos, { align: 'center' })
   yPos += 3
-  doc.text('Tel: (505) 1234-5678', pageWidth / 2, yPos, { align: 'center' })
-  yPos += 5
+  for (const phone of BUSINESS_INFO.phones) {
+    doc.text(`Tel: ${phone}`, pageWidth / 2, yPos, { align: 'center' })
+    yPos += 3
+  }
+  yPos += 2
 
   doc.setLineWidth(0.2)
   doc.line(margin, yPos, pageWidth - margin, yPos)
