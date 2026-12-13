@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { CACHE_TAGS } from '@/lib/cache-tags'
 import { checkRateLimit } from '@/lib/rate-limit'
-import { isValidSecret, sendReply, typing, downloadFile, tg } from '@/lib/telegram'
+import { isValidSecret, sendReply, whileTyping, downloadFile, tg } from '@/lib/telegram'
 import * as chat from '@backend/API/chat-assistant'
 import type { SaveResult } from '@backend/API/assistant-save'
 
@@ -119,12 +119,13 @@ async function handleMessage(msg: TgMessage) {
       await sendReply(chatId, { text: 'El audio es muy largo. Mándalo en partes de menos de 3 minutos.' })
       return
     }
-    await typing(chatId)
-    const { blob, path } = await downloadFile(media.file_id)
-    const ext = path.split('.').pop()?.toLowerCase() || 'ogg'
-    // Telegram guarda las notas de voz como .oga (ogg/opus): Whisper la acepta como .ogg
-    const filename = `audio.${ext === 'oga' ? 'ogg' : ext}`
-    const reply = await chat.handleAudio(contact, blob, filename, { onSaved })
+    const reply = await whileTyping(chatId, async () => {
+      const { blob, path } = await downloadFile(media.file_id)
+      const ext = path.split('.').pop()?.toLowerCase() || 'ogg'
+      // Telegram guarda las notas de voz como .oga (ogg/opus): Whisper la acepta como .ogg
+      const filename = `audio.${ext === 'oga' ? 'ogg' : ext}`
+      return chat.handleAudio(contact, blob, filename, { onSaved })
+    })
     await sendReply(chatId, reply)
     return
   }
@@ -133,8 +134,7 @@ async function handleMessage(msg: TgMessage) {
     await sendReply(chatId, { text: 'Por ahora entiendo textos y notas de voz.' })
     return
   }
-  await typing(chatId)
-  const reply = await chat.handleText(contact, text, { onSaved })
+  const reply = await whileTyping(chatId, () => chat.handleText(contact, text, { onSaved }))
   await sendReply(chatId, reply)
 }
 
@@ -151,8 +151,8 @@ async function handleCallback(cb: TgCallback) {
   }).catch(() => undefined)
   const contact = await chat.findContact('TELEGRAM', String(chatId))
   if (!contact) return
-  await typing(chatId)
-  const reply = await chat.handleButton(contact, cb.data, { onSaved })
+  const data = cb.data
+  const reply = await whileTyping(chatId, () => chat.handleButton(contact, data, { onSaved }))
   await sendReply(chatId, reply)
 }
 
