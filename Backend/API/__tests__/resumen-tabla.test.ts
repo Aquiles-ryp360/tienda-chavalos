@@ -110,16 +110,16 @@ test('la boleta del bot va en A4; ticket solo si lo pide con esa palabra', () =>
   assert.equal(fmt('TICKET', 'hazme la boleta en ticket'), 'TICKET')
 })
 
-test('al preguntar cuál es, las opciones parecidas van en tabla numerada como los botones', () => {
+test('al preguntar cuál es, las opciones van en tabla con precio y stock; los botones, solo con el nombre', () => {
   const { r } = reply({
     movimientos: [move('VENTA', [{ dicho: 'cemento', producto: null, presentacion: null, cantidad: 4, candidatos: [1, 3] }])],
   })
   assert.ok(r.rich, 'manda la versión con tabla')
   assert.match(r.rich!, /\| Producto \| Precio S\/ \| Hay \|/)
-  assert.match(r.rich!, /\| 1\. Cemento Portland 50kg \| 38\.00 \/ bolsa \| 48 bolsa \|/)
-  assert.match(r.rich!, /\| 2\. Pala truper \| 35\.00 \/ und \| 13 und \|/)
+  assert.match(r.rich!, /\| Cemento Portland 50kg \| 38\.00 \/ bolsa \| 48 bolsa \|/)
+  assert.match(r.rich!, /\| Pala truper \| 35\.00 \/ und \| 13 und \|/)
   assert.ok(r.rich!.indexOf('¿Cuál es') < r.rich!.indexOf('| Producto'), 'la tabla va debajo de la pregunta')
-  assert.equal(r.buttons?.[0]?.[0]?.label, '1. Cemento Portland 50kg · S/ 38.00')
+  assert.equal(r.buttons?.[0]?.[0]?.label, 'Cemento Portland 50kg')
   assert.doesNotMatch(r.text, /\| Producto/, 'el texto simple no cambia: ya tiene los botones')
   for (const line of richToHtml(r.rich!).replace(/<\/?[a-z]+>/g, '').split('\n')) assert.ok(line.length <= 36 || !/\s{2}/.test(line), line)
 })

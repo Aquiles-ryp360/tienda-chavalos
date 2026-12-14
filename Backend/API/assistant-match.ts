@@ -140,7 +140,10 @@ export function findSiblings<T extends MatchProduct>(picked: T, said: string, ca
 export function findSimilar<T extends MatchProduct>(name: string, said: string, catalog: T[], max = 5): T[] {
   const best = new Map<string, { p: T; score: number }>()
   for (const q of new Set([said, name])) {
+    const wanted = tokens(q)
     for (const r of searchCatalog(q, catalog, { max: 10, minScore: 0.5 })) {
+      // Parecido de verdad: comparten una palabra del nombre (codo, clavo), no solo una medida (2")
+      if (!sharesNameWord(wanted, nameTokens(r.product))) continue
       const prev = best.get(r.product.id)
       if (!prev || r.score > prev.score) best.set(r.product.id, { p: r.product, score: r.score })
     }
@@ -217,6 +220,20 @@ export function editDistance(a: string, b: string, max = 3): number {
 }
 
 const isNumberWord = (w: string) => /^\d/.test(w) || w.includes('/')
+
+/** Palabras de medida: dicen el tamaño, no qué es el producto */
+const MEASURE_WORDS = new Set(['pulgada', 'metro', 'kilo', 'mm', 'litro', 'grado', 'cm'])
+const isNameWord = (w: string) => !isNumberWord(w) && !MEASURE_WORDS.has(w)
+
+/**
+ * ¿Tienen en común al menos una palabra del nombre (igual o casi igual)?
+ * "codo de 2 pulgadas" y "Clavo de 2"" solo comparten la medida: no son parecidos.
+ */
+export function sharesNameWord(wanted: string[], nameWords: string[]): boolean {
+  const q = wanted.filter(isNameWord)
+  if (!q.length) return true
+  return nameWords.filter(isNameWord).some((w) => q.some((x) => x === w || wordSimilarity(x, w) >= 0.75))
+}
 
 /**
  * Qué tanto se parecen dos palabras ya normalizadas (0 a 1).

@@ -121,7 +121,7 @@ test('producto ambiguo: pregunta con botones y al elegir queda listo', () => {
   )
   const ev = evaluate(s, false)
   assert.ok(!ev.ready)
-  const choice = ev.buttons.flat().find((b) => /^\d+\. Calamina roja JR 3\.60m/.test(b.label))
+  const choice = ev.buttons.flat().find((b) => b.label === 'Calamina roja JR 3.60m')
   assert.ok(choice, JSON.stringify(ev.buttons))
   assert.ok(applyButton(s, choice.data))
   assert.ok(evaluate(s, false).ready)

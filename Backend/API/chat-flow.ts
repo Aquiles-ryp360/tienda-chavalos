@@ -51,6 +51,8 @@ export interface ChatFile {
 export type Awaiting =
   | { kind: 'pack'; key: string }
   | { kind: 'price'; key: string }
+  /** Precio y/o stock de un producto nuevo, en una sola pregunta */
+  | { kind: 'newinfo'; key: string }
   | { kind: 'reason'; key: string }
   | null
 
@@ -66,6 +68,8 @@ export interface ChatState {
   packSkip: Record<string, true>
   price: Record<string, number>
   newOk: Record<string, true>
+  /** Cuántos hay de cada producto nuevo (clave `n|nombre`); opcional en borradores viejos */
+  newStock?: Record<string, number>
   reason: Record<string, string>
   awaiting: Awaiting
   /** Última vez que se habló (ms): la charla se olvida a los 15 minutos */
@@ -87,6 +91,7 @@ export function emptyState(): ChatState {
     packSkip: {},
     price: {},
     newOk: {},
+    newStock: {},
     reason: {},
     awaiting: null,
   }
@@ -184,6 +189,49 @@ export function isNo(text: string) {
   return /^(no+|cancel(a|ar|alo)|borr(a|alo)|olvid(a|alo)|nada)[\s.!❌]*$/u.test(norm(text))
 }
 
+const NUM = String.raw`(\d+(?:[.,]\d+)?)`
+const toNum = (t: string) => Number(t.replace(',', '.'))
+
+/**
+ * Precio y stock de un producto nuevo en una respuesta corta:
+ * "6 soles, hay 26", "a 6, tengo 26", "S/ 6 y 26 unidades", "6 y 26" (primero precio).
+ */
+export function parseNewInfo(text: string, need: { price: boolean; stock: boolean }): { price?: number; stock?: number } {
+  let t = norm(text)
+  if (t.length > 80) return {}
+  const out: { price?: number; stock?: number } = {}
+  const take = (re: RegExp) => {
+    const m = t.match(re)
+    if (!m) return null
+    t = t.replace(m[0], ' ')
+    return toNum(m[1])
+  }
+  if (/\b(no hay|ninguno|ninguna|todavia no|aun no|cero)\b/.test(t)) {
+    out.stock = 0
+    t = t.replace(/\b(no hay|ninguno|ninguna|todavia no|aun no|cero)\b/g, ' ')
+  }
+  const price =
+    take(new RegExp(String.raw`s\/\.?\s*${NUM}`)) ??
+    take(new RegExp(String.raw`${NUM}\s*(?:soles?|sol|lucas?)\b`)) ??
+    take(new RegExp(String.raw`\b(?:a|cuesta|precio|vale)\s+${NUM}`))
+  if (price !== null && price > 0) out.price = price
+  const stock =
+    take(new RegExp(String.raw`\b(?:hay|tengo|tenemos|quedan|son|stock)\s+${NUM}`)) ??
+    take(new RegExp(String.raw`${NUM}\s*(?:unidades?|und|u|piezas?|kilos?|kg|metros?|rollos?|bolsas?|cajas?|paquetes?)\b`))
+  if (stock !== null && out.stock === undefined) out.stock = stock
+  const loose = (t.match(new RegExp(NUM, 'g')) ?? []).map(toNum)
+  const wantPrice = need.price && out.price === undefined
+  const wantStock = need.stock && out.stock === undefined
+  if (wantPrice && wantStock && loose.length === 2) {
+    if (loose[0] > 0) out.price = loose[0]
+    out.stock = loose[1]
+  } else if (loose.length === 1) {
+    if (wantPrice && loose[0] > 0) out.price = loose[0]
+    else if (wantStock) out.stock = loose[0]
+  }
+  return out
+}
+
 // ── Lectura de la propuesta (igual que la pantalla) ─────────────────────────
 
 interface Entry {
@@ -244,6 +292,19 @@ function newProductPrice(s: ChatState, n: Proposal['newProducts'][number]) {
   return n.price ?? s.price[`n|${norm(n.name)}`] ?? null
 }
 
+function newProductStock(s: ChatState, n: Proposal['newProducts'][number]) {
+  return n.stock ?? s.newStock?.[`n|${norm(n.name)}`] ?? null
+}
+
+/** "codos de 2" → "Codo de 2": nombre para un producto que se crea desde lo que dijo */
+export function nameFromSaid(said: string) {
+  const words = said.trim().replace(/\s+/g, ' ').split(' ')
+  const first = words[0] ?? ''
+  if (/[aeo]s$/i.test(first) && first.length > 3) words[0] = first.slice(0, -1)
+  const name = words.join(' ')
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
 function hasContent(p: Proposal) {
   return (
     p.movements.some((m) => m.items.length > 0) ||
@@ -270,6 +331,9 @@ export function applyMemory(s: ChatState, p: Proposal): Proposal {
     ...m,
     reason: m.type === 'SALIDA' ? m.reason || s.reason.SALIDA || null : m.reason,
     items: m.items.map((it): ProposalItem => {
+      // Ya dijo "Crear producto" para esto: no volver a preguntar
+      if (it.status === 'no_encontrado' && m.type !== 'SALIDA' && s.chosen[norm(it.said)] === 'nuevo')
+        return { ...it, status: 'nuevo', candidates: [], ask: null, newProduct: { name: nameFromSaid(it.said), unit: 'UNIDAD' } }
       if (it.status !== 'elegir') return it
       const hit = pick(it.said, it.candidates)
       if (!hit) return it
@@ -284,7 +348,7 @@ export function applyMemory(s: ChatState, p: Proposal): Proposal {
     const hit = pick(c.said, c.candidates)
     return hit ? resolvePriceChange(c, hit) : c
   })
-  return { ...p, movements, priceChanges }
+  return { ...p, movements, priceChanges, skipped: p.skipped ?? s.proposal?.skipped }
 }
 
 /** Quita lo que la persona no puede guardar con su rol, y avisa */
@@ -454,8 +518,13 @@ function otherSummaryLines(s: ChatState, p: Proposal): string[] {
   }
   for (const n of p.newProducts) {
     const price = newProductPrice(s, n)
-    L.push(`🆕 Producto nuevo: ${n.name} (${n.unit.toLowerCase()}${price !== null ? `, ${money(price)}` : ''})`)
+    const stock = newProductStock(s, n)
+    L.push(
+      `🆕 Producto nuevo: ${n.name} (${n.unit.toLowerCase()}${price !== null ? `, ${money(price)}` : ''}${stock !== null ? `, hay ${fmtQty(stock)}` : ''})`
+    )
+    if (n.similar.length) L.push(`   Parecidos que ya existen: ${n.similar.slice(0, 3).map((x) => x.name).join(', ')}`)
   }
+  if (p.skipped?.length) L.push(`➖ Queda fuera: ${p.skipped.map((x) => `“${cut(x, 40)}”`).join(', ')}`)
   for (const d of p.deactivations) L.push(`🗑️ Quitar del catálogo: ${d.product.name}`)
   for (const n of p.notes) L.push(`📝 Anoto para revisar: ${cut(n.text, 160)}`)
   return L
@@ -545,15 +614,9 @@ function priceRows(prod: CatalogProduct): string[][] {
 
 const PRICE_COLUMNS = ['Producto', 'Precio S/', 'Hay']
 
-/** Opciones para elegir entre parecidos, numeradas como los botones */
+/** Opciones para elegir entre parecidos: nombre, precio y stock (los botones llevan solo el nombre) */
 export function choicesRich(candidates: CatalogProduct[]): string {
-  return mdTable(
-    PRICE_COLUMNS,
-    candidates.map((c, i) => {
-      const [name, ...rest] = priceRows(c)[0]
-      return [`${i + 1}. ${name}`, ...rest]
-    })
-  ).join('\n')
+  return mdTable(PRICE_COLUMNS, candidates.map((c) => priceRows(c)[0])).join('\n')
 }
 
 /** Consultas de precio como tablas Markdown (Telegram las dibuja como tabla) */
@@ -671,11 +734,8 @@ function lookupText(p: Proposal): string {
   return L.join('\n')
 }
 
-/** Botón de una opción: con número cuando también va la tabla, para ubicarla */
-function choiceLabel(c: CatalogProduct, i: number, total: number) {
-  const label = `${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`
-  return cut(total >= 2 ? `${i + 1}. ${label}` : label, 60)
-}
+/** Botón de una opción: solo el nombre del producto, claro (el precio va en la tabla) */
+const choiceLabel = (c: CatalogProduct) => cut(c.name, 60)
 
 export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   const p = s.proposal
@@ -698,23 +758,23 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   if (pick) {
     const it = pick.it
     const shown = it.candidates.slice(0, 8)
-    const rows = shown.map((c, i) => [{ label: choiceLabel(c, i, shown.length), data: `c:${it.key}:${i}` }])
+    const rows = shown.map((c, i) => [{ label: choiceLabel(c), data: `c:${it.key}:${i}` }])
     rows.push([{ label: 'Ninguno de estos', data: `z:${it.key}` }])
     return ask(it.ask || `¿Cuál es “${cut(it.said, 60)}”?`, rows, null, shown)
   }
   const pc = p.priceChanges.find((c) => !c.product)
   if (pc) {
     const shown = pc.candidates.slice(0, 8)
-    const rows = shown.map((c, i) => [{ label: choiceLabel(c, i, shown.length), data: `q:${pc.key}:${i}` }])
+    const rows = shown.map((c, i) => [{ label: choiceLabel(c), data: `q:${pc.key}:${i}` }])
     return ask('¿A cuál le cambio el precio?', rows, null, shown)
   }
   // 2. No encontrado
   const missing = all.find((e) => e.it.status === 'no_encontrado')
   if (missing) {
-    return ask(
-      `No encontré “${cut(missing.it.said, 60)}” en el catálogo. Escríbeme cómo se llama, o si es un producto nuevo dímelo con su precio de venta.`,
-      [[{ label: 'Seguir sin eso', data: `s:${missing.it.key}` }]]
-    )
+    const row: ChatButton[] = []
+    if (missing.m.type !== 'SALIDA') row.push({ label: '➕ Crear producto', data: `n:${missing.it.key}` })
+    row.push({ label: 'Seguir sin eso', data: `s:${missing.it.key}` })
+    return ask(`No encontré “${cut(missing.it.said, 60)}” en el catálogo. Escríbeme cómo se llama, o créalo como producto nuevo.`, [row])
   }
   // 3. Cuánto trae el empaque
   const pack = all.find((e) => needsPack(s, e.it) && s.packSize[packKey(e.it)] === undefined)
@@ -737,22 +797,19 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
       key: noPrice.it.key,
     })
   }
-  const npNoPrice = p.newProducts.find((n) => newProductPrice(s, n) === null)
-  if (npNoPrice) {
-    return ask(`¿A cuánto se vende ${npNoPrice.name} (por ${npNoPrice.unit.toLowerCase()})? Escribe solo el precio.`, [], {
-      kind: 'price',
-      key: npNoPrice.key,
-    })
-  }
-  const similar = p.newProducts.find((n) => n.similar.length > 0 && !s.newOk[norm(n.name)])
-  if (similar) {
-    return ask(
-      `Ya hay productos parecidos a “${similar.name}”: ${similar.similar
-        .slice(0, 4)
-        .map((x) => x.name)
-        .join(', ')}. ¿Lo creo como uno nuevo?`,
-      [[{ label: 'Sí, es otro producto', data: `o:${similar.key}` }]]
-    )
+  const npMissing = p.newProducts.find((n) => newProductPrice(s, n) === null || newProductStock(s, n) === null)
+  if (npMissing) {
+    const unit = npMissing.unit.toLowerCase()
+    const noPriceYet = newProductPrice(s, npMissing) === null
+    const noStockYet = newProductStock(s, npMissing) === null
+    const question =
+      noPriceYet && noStockYet
+        ? `Para crear ${npMissing.name} dime a cuánto se vende (por ${unit}) y cuántos hay ahora. Por ejemplo: 6 soles, hay 26.`
+        : noPriceYet
+          ? `¿A cuánto se vende ${npMissing.name} (por ${unit})? Escribe solo el precio.`
+          : `¿Cuántos hay ahora de ${npMissing.name}? Escribe solo el número.`
+    const buttons = noStockYet ? [[{ label: 'Todavía no hay', data: `t:${npMissing.key}` }]] : []
+    return ask(question, buttons, { kind: 'newinfo', key: npMissing.key })
   }
   // 5. Motivo de la salida
   const noReason = p.movements.find((m) => m.type === 'SALIDA' && m.items.length > 0 && !m.reason?.trim())
@@ -850,7 +907,7 @@ export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []
   else parts.add(ev.summary)
   if (ev.ready) {
     if (p?.question) parts.add(p.question)
-    parts.add('¿Lo guardo?')
+    parts.add(p?.question ? '¿Guardo lo demás?' : '¿Lo guardo?')
   } else if (ev.question) {
     parts.add(ev.question)
     parts.addChoices(ev.choices)
@@ -924,6 +981,7 @@ export function dropProposal(s: ChatState) {
   s.packSkip = {}
   s.price = {}
   s.newOk = {}
+  s.newStock = {}
   s.reason = {}
 }
 
@@ -956,6 +1014,16 @@ export function answerAwaiting(s: ChatState, text: string): boolean {
     if (reason.length < 2 || isYes(reason) || isNo(reason)) return false
     p.movements = p.movements.map((m) => (m.key === a.key ? { ...m, reason } : m))
     s.reason.SALIDA = reason
+    return true
+  }
+  if (a.kind === 'newinfo') {
+    const np = p.newProducts.find((x) => x.key === a.key)
+    if (!np) return false
+    const k = `n|${norm(np.name)}`
+    const got = parseNewInfo(text, { price: newProductPrice(s, np) === null, stock: newProductStock(s, np) === null })
+    if (got.price === undefined && got.stock === undefined) return false
+    if (got.price !== undefined) s.price[k] = got.price
+    if (got.stock !== undefined) (s.newStock ??= {})[k] = got.stock
     return true
   }
   const n = parseNumberAnswer(text)
@@ -1016,6 +1084,7 @@ export function applyButton(s: ChatState, data: string): boolean {
     case 's': {
       const it = findItem()
       if (!it) return false
+      p.skipped = [...(p.skipped ?? []), it.said]
       p.movements = p.movements
         .map((m) => ({ ...m, items: m.items.filter((x) => x.key !== key) }))
         .filter((m) => m.items.length > 0)
@@ -1025,6 +1094,20 @@ export function applyButton(s: ChatState, data: string): boolean {
       const it = findItem()
       if (!it || !it.product) return false
       s.packSkip[packKey(it)] = true
+      return true
+    }
+    case 'n': {
+      const it = findItem()
+      const m = p.movements.find((x) => x.items.some((y) => y.key === key))
+      if (!it || it.status !== 'no_encontrado' || !m || m.type === 'SALIDA') return false
+      s.chosen[norm(it.said)] = 'nuevo'
+      replaceItem({ ...it, status: 'nuevo', candidates: [], ask: null, newProduct: { name: nameFromSaid(it.said), unit: 'UNIDAD' } })
+      return true
+    }
+    case 't': {
+      const n = p.newProducts.find((x) => x.key === key)
+      if (!n) return false
+      ;(s.newStock ??= {})[`n|${norm(n.name)}`] = 0
       return true
     }
     case 'o': {
@@ -1088,7 +1171,12 @@ export function buildPayload(s: ChatState): ConfirmInput {
       price: r.price,
     })),
     counts: p.counts.map((c) => ({ productId: c.product.id, presentationId: c.presentationId, qty: c.qty })),
-    newProducts: p.newProducts.map((n) => ({ name: n.name.trim(), unit: n.unit, price: newProductPrice(s, n)! })),
+    newProducts: p.newProducts.map((n) => ({
+      name: n.name.trim(),
+      unit: n.unit,
+      price: newProductPrice(s, n)!,
+      stock: newProductStock(s, n) ?? 0,
+    })),
     deactivations: p.deactivations.map((d) => ({ productId: d.product.id })),
     notes: p.notes.map((n) => ({ text: n.text, productId: n.productId })),
     receiptEdits: (p.receiptEdits ?? [])
@@ -1163,6 +1251,8 @@ export function savedText(body: {
   lines?: Array<{ name: string; text: string }>
   notes?: number
   error?: string
+  /** Lo que se dejó fuera con "Seguir sin eso" */
+  skipped?: string[]
 }): string {
   const L: string[] = []
   const label = { ENTRADA: 'Entrada', VENTA: 'Venta', SALIDA: 'Salida' } as const
@@ -1172,6 +1262,7 @@ export function savedText(body: {
   L.push(heads.length ? `✅ Guardado: ${heads.join(', ')}` : '✅ Guardado')
   for (const l of (body.lines ?? []).slice(0, 25)) L.push(`• ${l.name}: ${l.text}`)
   if (body.notes) L.push(`📝 Anoté ${body.notes} ${body.notes === 1 ? 'observación' : 'observaciones'} para revisar.`)
+  if (body.skipped?.length) L.push(`➖ No se guardó: ${body.skipped.map((x) => `“${cut(x, 40)}”`).join(', ')}`)
   if (body.error) L.push(`⚠️ ${body.error}`)
   return L.join('\n')
 }
