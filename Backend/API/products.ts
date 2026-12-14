@@ -62,6 +62,7 @@ const productBaseSelect = {
   price: true,
   stock: true,
   minStock: true,
+  category: true,
   isActive: true,
 } as const
 
@@ -169,6 +170,7 @@ export async function getProductById(
     price: Number(product.price),
     stock: Number(product.stock),
     minStock: Number(product.minStock),
+    category: product.category,
     isActive: product.isActive,
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,

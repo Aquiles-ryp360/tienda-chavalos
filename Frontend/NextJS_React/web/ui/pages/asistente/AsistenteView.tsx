@@ -18,6 +18,7 @@ import type {
   ProposalPriceChange,
 } from '@backend/API/assistant'
 import { receiptSummary } from '@backend/API/receipt-fields'
+import { presentationEditText, productEditText } from '@backend/API/catalog-report'
 import styles from './asistente.module.css'
 
 interface AsistenteViewProps {
@@ -210,8 +211,19 @@ function hasContent(p: Proposal) {
       p.counts.length +
       p.newProducts.length +
       p.deactivations.length +
-      p.notes.length >
+      p.notes.length +
+      catalogEdits(p) >
       0
+  )
+}
+
+/** Cambios de catálogo y observaciones que se marcan revisadas */
+function catalogEdits(p: Proposal) {
+  return (
+    (p.productEdits ?? []).length +
+    (p.presentationEdits ?? []).length +
+    (p.reactivations ?? []).filter((r) => r.product).length +
+    (p.noteReviews ?? []).length
   )
 }
 
@@ -303,6 +315,11 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   const newProducts = proposal?.newProducts ?? []
   const deactivations = proposal?.deactivations ?? []
   const notes = proposal?.notes ?? []
+  const productEdits = proposal?.productEdits ?? []
+  const presentationEdits = proposal?.presentationEdits ?? []
+  const reactivations = (proposal?.reactivations ?? []).filter((r) => r.product)
+  const noteReviews = proposal?.noteReviews ?? []
+  const understood = proposal?.understood ?? []
   const isReady = (it: ProposalItem) => it.status === 'ok' && !!it.product
   const isNew = (it: ProposalItem) => it.status === 'nuevo' && !!it.newProduct
   const pending = items.filter((it) => it.status === 'elegir')
@@ -449,7 +466,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   const hasMovement = movementItems.length > 0
   const hasActions =
     priceChanges.length + newPresentations.length + counts.length + newProducts.length + deactivations.length + notes.length >
-    0
+      0 || (proposal ? catalogEdits(proposal) > 0 : false)
   const movementOk =
     !hasMovement || (!badQty && !packPending && !badNew && !missingReason && !salidaBlocked && shortStock.length === 0)
   const canSave =
@@ -547,6 +564,10 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       L.push(`- Producto nuevo “${n.name}” (${n.unit.toLowerCase()}), precio ${priceText[n.key] || '?'}, hay ${qtyText[n.key] || '?'}`)
     for (const d of deactivations) L.push(`- Quitar del catálogo “${d.product.name}”`)
     for (const n of notes) L.push(`- Observación: ${n.text}`)
+    for (const e of productEdits) L.push(`- Cambiar “${e.product.name}”: ${productEditText(e)}`)
+    for (const e of presentationEdits) L.push(`- “${e.product.name}”, ${e.presentation.name.toLowerCase()}: ${presentationEditText(e)}`)
+    for (const r of reactivations) L.push(`- Volver a activar “${r.product!.name}”`)
+    for (const n of noteReviews) L.push(`- Marcar revisada: ${n.text}`)
     if (proposal.question) L.push(`Pregunta que hice: ${proposal.question}`)
     return L.join('\n').slice(0, 2900)
   }
@@ -891,7 +912,18 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
   }
 
   function removeFrom(
-    list: 'items' | 'priceChanges' | 'newPresentations' | 'counts' | 'notes' | 'newProducts' | 'deactivations',
+    list:
+      | 'items'
+      | 'priceChanges'
+      | 'newPresentations'
+      | 'counts'
+      | 'notes'
+      | 'newProducts'
+      | 'deactivations'
+      | 'productEdits'
+      | 'presentationEdits'
+      | 'reactivations'
+      | 'noteReviews',
     key: string
   ) {
     setProposal((p) => {
@@ -908,6 +940,10 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       if (list === 'notes') next.notes = p.notes.filter((x) => x.key !== key)
       if (list === 'newProducts') next.newProducts = p.newProducts.filter((x) => x.key !== key)
       if (list === 'deactivations') next.deactivations = p.deactivations.filter((x) => x.key !== key)
+      if (list === 'productEdits') next.productEdits = (p.productEdits ?? []).filter((x) => x.key !== key)
+      if (list === 'presentationEdits') next.presentationEdits = (p.presentationEdits ?? []).filter((x) => x.key !== key)
+      if (list === 'reactivations') next.reactivations = (p.reactivations ?? []).filter((x) => x.key !== key)
+      if (list === 'noteReviews') next.noteReviews = (p.noteReviews ?? []).filter((x) => x.key !== key)
       return next
     })
   }
@@ -1022,6 +1058,22 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
           })),
           deactivations: deactivations.map((d) => ({ productId: d.product.id })),
           notes: notes.map((n) => ({ text: n.text, productId: n.productId })),
+          productEdits: productEdits.map((e) => ({
+            productId: e.product.id,
+            ...(e.name ? { name: e.name } : {}),
+            ...(e.unit ? { unit: e.unit, unitFactor: e.unitFactor } : {}),
+            ...(e.description !== null ? { description: e.description } : {}),
+            ...(e.minStock !== null ? { minStock: e.minStock } : {}),
+            ...(e.category !== null ? { category: e.category } : {}),
+          })),
+          presentationEdits: presentationEdits.map((e) => ({
+            presentationId: e.presentation.id,
+            ...(e.factor !== null ? { factor: e.factor } : {}),
+            makeDefault: e.makeDefault,
+            remove: e.remove,
+          })),
+          reactivations: reactivations.map((r) => ({ productId: r.product!.id })),
+          noteReviews: noteReviews.map((n) => ({ id: n.id })),
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -1705,6 +1757,54 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
             </ul>
           </div>
         )}
+
+        {productEdits.length + presentationEdits.length + reactivations.length + noteReviews.length > 0 && (
+          <div className={styles.block}>
+            <div className={styles.label}>✏️ Cambios del catálogo</div>
+            <ul className={styles.items}>
+              {productEdits.map((e) => (
+                <li key={e.key} className={styles.item}>
+                  <div className={styles.itemHead}>
+                    <span>
+                      <strong>{e.product.name}</strong>: {productEditText(e)}
+                    </span>
+                    {removeBtn('productEdits', e.key)}
+                  </div>
+                </li>
+              ))}
+              {presentationEdits.map((e) => (
+                <li key={e.key} className={styles.item}>
+                  <div className={styles.itemHead}>
+                    <span>
+                      <strong>{e.product.name}</strong>, {e.presentation.name.toLowerCase()}: {presentationEditText(e)}
+                    </span>
+                    {removeBtn('presentationEdits', e.key)}
+                  </div>
+                </li>
+              ))}
+              {reactivations.map((r) => (
+                <li key={r.key} className={styles.item}>
+                  <div className={styles.itemHead}>
+                    <span>
+                      ♻️ Volver a activar <strong>{r.product!.name}</strong>
+                    </span>
+                    {removeBtn('reactivations', r.key)}
+                  </div>
+                </li>
+              ))}
+              {noteReviews.map((n) => (
+                <li key={n.key} className={`${styles.item} ${styles.noteItem}`}>
+                  <div className={styles.itemHead}>
+                    <span>✅ Marcar revisada: {n.text}</span>
+                    {removeBtn('noteReviews', n.key)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {understood.length > 0 && <p className={styles.empty}>🔎 Entendí: {understood.join('; ')}</p>}
 
         {!hasMovement && !hasActions && pending.length + notFound.length === 0 && (
           <p className={styles.empty}>Ya no queda nada para guardar.</p>

@@ -73,7 +73,7 @@ export async function createQuickProduct(input: {
       const err = error as { code?: string; existing?: { id: string; name: string; isActive: boolean } }
       if (err?.code === 'DUPLICATE_PRODUCT_NAME' && err.existing) {
         if (!err.existing.isActive) {
-          throw new Error(`"${err.existing.name}" ya existe pero está desactivado. Actívalo en Productos.`)
+          throw new Error(`"${err.existing.name}" ya existe pero está desactivado. Pídeme que lo vuelva a activar.`)
         }
         return { id: err.existing.id, name: err.existing.name, created: false }
       }
@@ -91,7 +91,7 @@ export async function createQuickProduct(input: {
  * "Quitar" un producto: se desactiva (deja de aparecer en Caja, Entradas y el
  * asistente) pero su historial de ventas y entradas se conserva. Solo admin.
  */
-export async function deactivateProducts(ids: string[]): Promise<Array<{ name: string; stock: number }>> {
+export async function deactivateProducts(ids: string[], userId?: string): Promise<Array<{ name: string; stock: number }>> {
   if (!ids.length) return []
   const unique = [...new Set(ids)]
   return prisma.$transaction(async (tx) => {
@@ -101,6 +101,7 @@ export async function deactivateProducts(ids: string[]): Promise<Array<{ name: s
     })
     if (products.length !== unique.length) throw new Error('Producto no encontrado')
     await tx.product.updateMany({ where: { id: { in: unique } }, data: { isActive: false } })
+    if (userId) await logChanges(tx, products.map((p) => ({ productId: p.id, field: 'activo', oldValue: 'sí', newValue: 'no' })), userId)
     return products.map((p) => ({ name: p.name, stock: Number(p.stock) }))
   })
 }
@@ -346,4 +347,184 @@ export async function setNoteStatus(id: string, status: 'PENDIENTE' | 'REVISADA'
     where: { id },
     data: { status, resolvedAt: status === 'REVISADA' ? new Date() : null },
   })
+}
+
+// ── Cambios de datos del catálogo (con registro) ─────────────────────────────
+
+type Tx = Prisma.TransactionClient
+
+/** Un cambio del catálogo: queda quién, cuándo y qué había antes */
+interface ChangeRow {
+  productId: string
+  field: string
+  oldValue: string | null
+  newValue: string | null
+}
+
+async function logChanges(tx: Tx, rows: ChangeRow[], userId: string) {
+  if (!rows.length) return
+  await tx.productChange.createMany({
+    data: rows.map((r) => ({ ...r, userId, oldValue: r.oldValue?.slice(0, 300) ?? null, newValue: r.newValue?.slice(0, 300) ?? null })),
+  })
+}
+
+export interface ProductEditInput {
+  productId: string
+  name?: string | null
+  unit?: ProductUnit | null
+  /** Unidades nuevas en 1 de la antigua (1 = solo cambia el nombre de la unidad) */
+  unitFactor?: number
+  description?: string | null
+  minStock?: number | null
+  category?: string | null
+}
+
+/**
+ * Cambia nombre, unidad, descripción, stock mínimo o categoría. Al cambiar de
+ * unidad con equivalencia, el stock se multiplica, el precio base se divide y
+ * cada forma de venta sigue trayendo lo mismo (en la unidad nueva).
+ */
+export async function editProducts(edits: ProductEditInput[], userId: string): Promise<Array<{ name: string; text: string }>> {
+  if (!edits.length) return []
+  return prisma.$transaction(async (tx) => {
+    const lines: Array<{ name: string; text: string }> = []
+    for (const e of edits) {
+      const p = await tx.product.findUnique({
+        where: { id: e.productId },
+        select: { id: true, name: true, unit: true, price: true, stock: true, minStock: true, description: true, category: true, isActive: true },
+      })
+      if (!p || !p.isActive) throw new Error('Producto no encontrado para cambiar sus datos')
+      const data: Prisma.ProductUpdateInput = {}
+      const log: ChangeRow[] = []
+      const parts: string[] = []
+      const name = e.name?.trim().replace(/\s+/g, ' ').slice(0, 120)
+      if (name && name !== p.name) {
+        const dup = await tx.product.findFirst({
+          where: { id: { not: p.id }, name: { equals: name, mode: 'insensitive' } },
+          select: { name: true, isActive: true },
+        })
+        if (dup) throw new Error(`Ya existe un producto que se llama "${dup.name}"${dup.isActive ? '' : ' (desactivado)'}`)
+        data.name = name
+        log.push({ productId: p.id, field: 'nombre', oldValue: p.name, newValue: name })
+        parts.push(`nombre: ${p.name} → ${name}`)
+      }
+      if (e.unit && e.unit !== p.unit) {
+        const factor = e.unitFactor && e.unitFactor > 0 ? e.unitFactor : 1
+        data.unit = e.unit
+        log.push({ productId: p.id, field: 'unidad', oldValue: p.unit, newValue: `${e.unit} (1 ${p.unit.toLowerCase()} = ${fmt(factor)} ${e.unit.toLowerCase()})` })
+        parts.push(`unidad: ${p.unit.toLowerCase()} → ${e.unit.toLowerCase()}`)
+        if (factor !== 1) {
+          const newStock = round3(new Prisma.Decimal(p.stock).mul(factor))
+          const newPrice = round2(Number(p.price) / factor)
+          data.stock = newStock
+          data.price = newPrice
+          parts.push(`stock ${fmt(p.stock)} → ${fmt(newStock)}, precio S/ ${Number(p.price).toFixed(2)} → S/ ${Number(newPrice).toFixed(2)}`)
+          // Las formas de venta traen lo mismo, contado en la unidad nueva
+          const presentations = await tx.productPresentation.findMany({ where: { productId: p.id }, select: { id: true, factorToBase: true } })
+          for (const pr of presentations) {
+            await tx.productPresentation.update({
+              where: { id: pr.id },
+              data: { factorToBase: round3(new Prisma.Decimal(pr.factorToBase).mul(factor)) },
+            })
+          }
+          await tx.stockMovement.create({
+            data: {
+              productId: p.id,
+              type: StockMovementType.AJUSTE,
+              quantity: newStock.sub(p.stock),
+              reference: 'CAMBIO-UNIDAD',
+              notes: `Cambio de unidad ${p.unit} → ${e.unit} (1 = ${fmt(factor)}), con el asistente`,
+              previousStock: p.stock,
+              newStock,
+            },
+          })
+          log.push({ productId: p.id, field: 'precio', oldValue: Number(p.price).toFixed(2), newValue: Number(newPrice).toFixed(2) })
+        }
+      }
+      if (e.description !== undefined && e.description !== null && e.description !== (p.description ?? '')) {
+        data.description = e.description || null
+        log.push({ productId: p.id, field: 'descripción', oldValue: p.description, newValue: e.description || null })
+        parts.push(e.description ? `descripción: ${e.description}` : 'descripción borrada')
+      }
+      if (e.minStock !== undefined && e.minStock !== null && !new Prisma.Decimal(p.minStock).equals(e.minStock)) {
+        data.minStock = round3(e.minStock)
+        log.push({ productId: p.id, field: 'stock mínimo', oldValue: fmt(p.minStock), newValue: fmt(e.minStock) })
+        parts.push(`stock mínimo: ${fmt(p.minStock)} → ${fmt(e.minStock)}`)
+      }
+      if (e.category !== undefined && e.category !== null && e.category !== (p.category ?? '')) {
+        data.category = e.category || null
+        log.push({ productId: p.id, field: 'categoría', oldValue: p.category, newValue: e.category || null })
+        parts.push(e.category ? `categoría: ${e.category}` : 'sin categoría')
+      }
+      if (!parts.length) continue
+      await tx.product.update({ where: { id: p.id }, data })
+      await logChanges(tx, log, userId)
+      lines.push({ name: name || p.name, text: parts.join(' · ') })
+    }
+    return lines
+  })
+}
+
+export interface PresentationEditInput {
+  presentationId: string
+  factor?: number | null
+  makeDefault?: boolean
+  remove?: boolean
+}
+
+/** Cambia lo que trae una forma de venta, cuál es la de siempre, o la quita (se desactiva) */
+export async function editPresentations(edits: PresentationEditInput[], userId: string): Promise<Array<{ name: string; text: string }>> {
+  if (!edits.length) return []
+  return prisma.$transaction(async (tx) => {
+    const lines: Array<{ name: string; text: string }> = []
+    for (const e of edits) {
+      const pr = await tx.productPresentation.findUnique({
+        where: { id: e.presentationId },
+        select: { id: true, name: true, factorToBase: true, isDefault: true, isActive: true, productId: true, product: { select: { name: true, unit: true } } },
+      })
+      if (!pr || !pr.isActive) throw new Error('Forma de venta no encontrada')
+      const log: ChangeRow[] = []
+      const parts: string[] = []
+      if (e.remove) {
+        await tx.productPresentation.update({ where: { id: pr.id }, data: { isActive: false, isDefault: false } })
+        log.push({ productId: pr.productId, field: `forma de venta ${pr.name}`, oldValue: 'activa', newValue: 'quitada' })
+        parts.push(`ya no se vende por ${pr.name.toLowerCase()}`)
+      } else {
+        if (e.factor && e.factor > 0 && !new Prisma.Decimal(pr.factorToBase).equals(e.factor)) {
+          await tx.productPresentation.update({ where: { id: pr.id }, data: { factorToBase: round3(e.factor) } })
+          log.push({ productId: pr.productId, field: `${pr.name} trae`, oldValue: fmt(pr.factorToBase), newValue: fmt(e.factor) })
+          parts.push(`${pr.name.toLowerCase()} trae ${fmt(e.factor)} ${pr.product.unit.toLowerCase()} (antes ${fmt(pr.factorToBase)})`)
+        }
+        if (e.makeDefault && !pr.isDefault) {
+          await tx.productPresentation.updateMany({ where: { productId: pr.productId }, data: { isDefault: false } })
+          await tx.productPresentation.update({ where: { id: pr.id }, data: { isDefault: true } })
+          log.push({ productId: pr.productId, field: 'forma de venta de siempre', oldValue: null, newValue: pr.name })
+          parts.push(`se vende por ${pr.name.toLowerCase()} de siempre`)
+        }
+      }
+      if (!parts.length) continue
+      await logChanges(tx, log, userId)
+      lines.push({ name: pr.product.name, text: parts.join(' · ') })
+    }
+    return lines
+  })
+}
+
+/** Vuelve a activar productos quitados del catálogo */
+export async function reactivateProducts(ids: string[], userId: string): Promise<Array<{ name: string; stock: number }>> {
+  const unique = [...new Set(ids)]
+  if (!unique.length) return []
+  return prisma.$transaction(async (tx) => {
+    const products = await tx.product.findMany({ where: { id: { in: unique } }, select: { id: true, name: true, stock: true } })
+    if (products.length !== unique.length) throw new Error('Producto no encontrado para volver a activar')
+    await tx.product.updateMany({ where: { id: { in: unique } }, data: { isActive: true } })
+    await logChanges(tx, products.map((p) => ({ productId: p.id, field: 'activo', oldValue: 'no', newValue: 'sí' })), userId)
+    return products.map((p) => ({ name: p.name, stock: Number(p.stock) }))
+  })
+}
+
+/** Productos quitados del catálogo, para buscar cuál volver a activar */
+export async function listInactiveProducts() {
+  const rows = await prisma.product.findMany({ where: { isActive: false }, select: { id: true, name: true, stock: true }, take: 500 })
+  return rows.map((r) => ({ id: r.id, name: r.name, stock: Number(r.stock) }))
 }

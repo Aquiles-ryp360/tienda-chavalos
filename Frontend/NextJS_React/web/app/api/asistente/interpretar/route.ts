@@ -4,6 +4,7 @@ import { getErrorMessage } from '@/lib/api-utils'
 import { checkRateLimit } from '@/lib/rate-limit'
 import * as assistant from '@backend/API/assistant'
 import { findReceipts } from '@backend/API/receipts'
+import { resolveProposalExtras } from '@backend/API/catalog-tools'
 import { receiptListReply } from '@backend/API/chat-flow'
 
 export const dynamic = 'force-dynamic'
@@ -94,6 +95,8 @@ export async function POST(request: NextRequest) {
     const ai = await assistant.interpretText(text, catalog, history)
     const canManage = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
     const proposal = assistant.buildProposal(ai, catalog, canManage, text)
+    const warnings = await resolveProposalExtras(proposal, catalog, user)
+    if (warnings.length) proposal.answer = [...warnings.map((w) => `⚠️ ${w}`), proposal.answer].filter(Boolean).join('\n\n')
 
     // Boletas ya hechas: aquí se listan; el PDF y los cambios de datos van en Ventas (o por Telegram)
     if (proposal.receiptSearch) {

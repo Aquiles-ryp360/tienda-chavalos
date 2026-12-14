@@ -105,6 +105,33 @@ export const ConfirmSchema = z.object({
     .max(10)
     .default([]),
   deactivations: z.array(z.object({ productId: Id })).max(10).default([]),
+  productEdits: z
+    .array(
+      z.object({
+        productId: Id,
+        name: z.string().trim().min(2).max(120).nullable().optional(),
+        unit: Unit.nullable().optional(),
+        unitFactor: z.number().positive().max(100_000).default(1),
+        description: z.string().trim().max(300).nullable().optional(),
+        minStock: z.number().min(0).max(1_000_000).nullable().optional(),
+        category: z.string().trim().max(40).nullable().optional(),
+      })
+    )
+    .max(10)
+    .default([]),
+  presentationEdits: z
+    .array(
+      z.object({
+        presentationId: Id,
+        factor: z.number().positive().max(100_000).nullable().optional(),
+        makeDefault: z.boolean().default(false),
+        remove: z.boolean().default(false),
+      })
+    )
+    .max(10)
+    .default([]),
+  reactivations: z.array(z.object({ productId: Id })).max(10).default([]),
+  noteReviews: z.array(z.object({ id: Id })).max(50).default([]),
   /** Datos del cliente para ventas ya hechas (nunca cambia los productos) */
   receiptEdits: z
     .array(z.object({ saleId: Id, fields: z.record(z.string(), z.unknown()) }))
@@ -188,7 +215,11 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       !data.notes.length &&
       !data.newProducts.length &&
       !data.deactivations.length &&
-      !data.receiptEdits.length
+      !data.receiptEdits.length &&
+      !data.productEdits.length &&
+      !data.presentationEdits.length &&
+      !data.reactivations.length &&
+      !data.noteReviews.length
     ) {
       return { status: 400, body: { error: 'No hay nada para guardar.' } }
     }
@@ -210,8 +241,18 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
         return { status: 400, body: { error: 'Escribe el motivo de la salida (por ejemplo: se rompió).' } }
       }
     }
-    if (!isAdmin && (data.priceChanges.length || data.newPresentations.length || data.counts.length || data.deactivations.length)) {
-      return { status: 403, body: { error: 'Solo un administrador puede cambiar precios, presentaciones, el stock contado o quitar productos.' } }
+    if (
+      !isAdmin &&
+      (data.priceChanges.length ||
+        data.newPresentations.length ||
+        data.counts.length ||
+        data.deactivations.length ||
+        data.productEdits.length ||
+        data.presentationEdits.length ||
+        data.reactivations.length ||
+        data.noteReviews.length)
+    ) {
+      return { status: 403, body: { error: 'Solo un administrador puede cambiar el catálogo, el stock contado o las observaciones.' } }
     }
     const usedIds = new Set([
       ...allItems.map((i) => i.productId).filter(Boolean),
@@ -221,6 +262,9 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
     ])
     if (data.deactivations.some((d) => usedIds.has(d.productId))) {
       return { status: 400, body: { error: 'No puedes quitar un producto que estás usando en el mismo mensaje.' } }
+    }
+    if (data.productEdits.some((e) => e.unit && usedIds.has(e.productId))) {
+      return { status: 400, body: { error: 'Cambia la unidad de un producto en un mensaje aparte, sin venderlo ni contarlo en el mismo.' } }
     }
 
     // Datos de boleta: se revisan antes de guardar nada
@@ -409,7 +453,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
 
     // 5b. Quitar (desactivar) productos
     if (data.deactivations.length) {
-      const off = await actions.deactivateProducts(data.deactivations.map((d) => d.productId))
+      const off = await actions.deactivateProducts(data.deactivations.map((d) => d.productId), user.id)
       touchedProducts = true
       for (const d of off) {
         lines.push({
@@ -419,7 +463,26 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       }
     }
 
-    // 5c. Datos de boletas de ventas ya hechas
+    // 5c. Volver a activar, datos de productos y formas de venta (con registro de cambios)
+    if (data.reactivations.length) {
+      const on = await actions.reactivateProducts(data.reactivations.map((r) => r.productId), user.id)
+      touchedProducts = true
+      for (const r of on) lines.push({ name: r.name, text: `activo otra vez (hay ${fmt(r.stock)})` })
+    }
+    if (data.productEdits.length) {
+      lines.push(...(await actions.editProducts(data.productEdits, user.id)))
+      touchedProducts = true
+    }
+    if (data.presentationEdits.length) {
+      lines.push(...(await actions.editPresentations(data.presentationEdits, user.id)))
+      touchedProducts = true
+    }
+    for (const n of data.noteReviews) await actions.setNoteStatus(n.id, 'REVISADA')
+    if (data.noteReviews.length) {
+      lines.push({ name: 'Observaciones', text: `${data.noteReviews.length} marcada${data.noteReviews.length === 1 ? '' : 's'} como revisada${data.noteReviews.length === 1 ? '' : 's'}` })
+    }
+
+    // 5d. Datos de boletas de ventas ya hechas
     const receipts: Array<{ id: string; number: string }> = []
     for (const e of data.receiptEdits) {
       const sale = await updateSaleReceipt(e.saleId, e.fields, user, { id: true, saleNumber: true })
