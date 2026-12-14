@@ -91,10 +91,10 @@ test('el mensaje sale corto y al grano', () => {
   assert.equal(reply.buttons?.[0]?.[0]?.data, 'g')
 })
 
-test('cuando sí pregunta, los botones muestran el precio actual de cada uno', () => {
+test('cuando sí pregunta, los botones muestran solo el nombre de cada uno', () => {
   const s = emptyState()
   loadProposal(s, buildProposal(precio('pala', 1, 36), CATALOG, true, 'a la pala ponle 36'), true)
   const reply = replyFor(s, true)
   assert.match(reply.text, /¿A cuál le cambio el precio\?$/)
-  assert.equal(reply.buttons?.[0]?.[0]?.label, '1. pala truper · S/ 34.97', 'con el mismo número que su fila en la tabla')
+  assert.equal(reply.buttons?.[0]?.[0]?.label, 'pala truper', 'sin precio: el precio va en la tabla')
 })

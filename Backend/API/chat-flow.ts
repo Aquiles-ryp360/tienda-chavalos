@@ -545,15 +545,9 @@ function priceRows(prod: CatalogProduct): string[][] {
 
 const PRICE_COLUMNS = ['Producto', 'Precio S/', 'Hay']
 
-/** Opciones para elegir entre parecidos, numeradas como los botones */
+/** Opciones para elegir entre parecidos: nombre, precio y stock (los botones llevan solo el nombre) */
 export function choicesRich(candidates: CatalogProduct[]): string {
-  return mdTable(
-    PRICE_COLUMNS,
-    candidates.map((c, i) => {
-      const [name, ...rest] = priceRows(c)[0]
-      return [`${i + 1}. ${name}`, ...rest]
-    })
-  ).join('\n')
+  return mdTable(PRICE_COLUMNS, candidates.map((c) => priceRows(c)[0])).join('\n')
 }
 
 /** Consultas de precio como tablas Markdown (Telegram las dibuja como tabla) */
@@ -671,11 +665,8 @@ function lookupText(p: Proposal): string {
   return L.join('\n')
 }
 
-/** Botón de una opción: con número cuando también va la tabla, para ubicarla */
-function choiceLabel(c: CatalogProduct, i: number, total: number) {
-  const label = `${c.name} · ${money(defaultPresentation(c)?.price ?? c.basePrice)}`
-  return cut(total >= 2 ? `${i + 1}. ${label}` : label, 60)
-}
+/** Botón de una opción: solo el nombre del producto, claro (el precio va en la tabla) */
+const choiceLabel = (c: CatalogProduct) => cut(c.name, 60)
 
 export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   const p = s.proposal
@@ -698,14 +689,14 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   if (pick) {
     const it = pick.it
     const shown = it.candidates.slice(0, 8)
-    const rows = shown.map((c, i) => [{ label: choiceLabel(c, i, shown.length), data: `c:${it.key}:${i}` }])
+    const rows = shown.map((c, i) => [{ label: choiceLabel(c), data: `c:${it.key}:${i}` }])
     rows.push([{ label: 'Ninguno de estos', data: `z:${it.key}` }])
     return ask(it.ask || `¿Cuál es “${cut(it.said, 60)}”?`, rows, null, shown)
   }
   const pc = p.priceChanges.find((c) => !c.product)
   if (pc) {
     const shown = pc.candidates.slice(0, 8)
-    const rows = shown.map((c, i) => [{ label: choiceLabel(c, i, shown.length), data: `q:${pc.key}:${i}` }])
+    const rows = shown.map((c, i) => [{ label: choiceLabel(c), data: `q:${pc.key}:${i}` }])
     return ask('¿A cuál le cambio el precio?', rows, null, shown)
   }
   // 2. No encontrado
