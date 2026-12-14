@@ -3,6 +3,7 @@ import { prisma } from '@web/lib/prisma'
 import { Prisma, UserRole } from '@web/lib/db'
 import * as assistant from './assistant'
 import { saveConfirmed, type SaveResult } from './assistant-save'
+import { resolveProposalExtras } from './catalog-tools'
 import { findReceipts, receiptPdf, resolveReceiptEdits } from './receipts'
 import type { ReceiptFormat } from './receipt-fields'
 import {
@@ -308,6 +309,12 @@ export async function handleText(
     const proposal = assistant.buildProposal(ai, catalog, isAdmin, clean)
     rememberUserText(s, clean)
     const editWarnings = proposal.receiptEdits?.length ? await resolveReceiptEdits(proposal.receiptEdits, contact.user) : []
+    editWarnings.push(...(await resolveProposalExtras(proposal, catalog, contact.user)))
+    if (proposal.keepPending && editWarnings.length) {
+      const warn = editWarnings.map((w) => `⚠️ ${w}`).join('\n')
+      proposal.answerRich = proposal.answer ? `${mdEscape(warn)}\n\n${proposal.answerRich ?? mdEscape(proposal.answer)}` : null
+      proposal.answer = proposal.answer ? `${warn}\n\n${proposal.answer}` : warn
+    }
     if (proposal.receiptEdits) proposal.receiptEdits = proposal.receiptEdits.filter((e) => e.sale)
     let reply: ChatReply
     if (proposal.receiptSearch && proposal.keepPending) {

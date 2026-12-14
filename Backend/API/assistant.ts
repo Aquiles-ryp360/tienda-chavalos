@@ -114,6 +114,11 @@ export interface CatalogProduct {
   /** último costo registrado en Entradas, por 1 unidad base (para mostrar la ganancia) */
   lastCostBase: number | null
   presentations: CatalogPresentation[]
+  /** Descripción o comentario del producto */
+  description?: string | null
+  /** Stock mínimo: por debajo, el producto "se está acabando" */
+  minStock?: number
+  category?: string | null
 }
 
 function round2(n: number) {
@@ -147,6 +152,9 @@ export async function loadCatalog(): Promise<CatalogProduct[]> {
         unit: true,
         price: true,
         stock: true,
+        description: true,
+        minStock: true,
+        category: true,
         presentations: {
           where: { isActive: true },
           orderBy: [{ isDefault: 'desc' }, { factorToBase: 'asc' }],
@@ -192,6 +200,9 @@ export async function loadCatalog(): Promise<CatalogProduct[]> {
       stock: Number(p.stock),
       lastCostBase: lastCosts.get(p.id) ?? null,
       presentations,
+      description: p.description,
+      minStock: Number(p.minStock),
+      category: p.category,
     }
   })
 }
@@ -215,7 +226,8 @@ export function catalogForPrompt(catalog: CatalogProduct[], indices?: number[]):
       const pres = p.presentations
         .map((pr, j) => `[${j + 1}${pr.isDefault ? '*' : ''}]${pr.name}=${fmtNum(pr.factor)} S/${fmtNum(pr.price)}`)
         .join(' ')
-      return `#${i + 1} ${p.name} (${p.unit}) stock=${fmtNum(p.stock)} ${pres}`
+      const cat = p.category ? ` cat=${p.category}` : ''
+      return `#${i + 1} ${p.name} (${p.unit}) stock=${fmtNum(p.stock)}${cat} ${pres}`
     })
     .join('\n')
 }
@@ -342,6 +354,41 @@ interface AiDeactivate {
   producto: number | null
 }
 
+/** Cambiar datos de un producto que ya existe (null = no cambia) */
+interface AiProductEdit {
+  dicho: string
+  producto: number | null
+  nombre: string | null
+  unidad: AssistantUnit | null
+  /** Al cambiar de unidad: cuántas unidades nuevas hay en 1 de la de antes (1 kilo = 40 unidades → 40) */
+  equivale: number | null
+  descripcion: string | null
+  stockMinimo: number | null
+  categoria: string | null
+}
+
+/** Cambiar una forma de venta que ya existe (el precio va en cambiosPrecio) */
+interface AiPresentationEdit {
+  dicho: string
+  producto: number | null
+  presentacion: number | null
+  cuantasBase: number | null
+  deSiempre: boolean
+  quitar: boolean
+}
+
+export type ReportKind = 'MOVIMIENTOS' | 'VENTAS' | 'COSTO' | 'POR_ACABARSE' | 'OBSERVACIONES' | 'CATEGORIA'
+export type ReportPeriod = 'HOY' | 'AYER' | 'SEMANA' | 'MES'
+
+/** Consultas a la base que no son precio ni stock: historial, ventas, costos */
+interface AiReport {
+  tipo: ReportKind
+  dicho: string
+  producto: number | null
+  periodo: ReportPeriod | null
+  categoria: string | null
+}
+
 interface AiMovement {
   tipo: AssistantType
   items: AiItem[]
@@ -378,6 +425,15 @@ export interface AiResult {
   conteos: AiCount[]
   productosNuevos: AiNewProduct[]
   desactivar: AiDeactivate[]
+  cambiosProducto: AiProductEdit[]
+  cambiosPresentacion: AiPresentationEdit[]
+  /** Volver a activar productos quitados (se buscan por nombre entre los inactivos) */
+  reactivar: string[]
+  /** Observaciones pendientes que se marcan como revisadas (números de la lista) */
+  revisarObservaciones: { numeros: number[]; todas: boolean } | null
+  informe: AiReport | null
+  /** Palabras mal escritas o mal dictadas que la IA corrigió ("trupe → truper") */
+  entendi: string[]
   consultas: string[]
   observaciones: string[]
   /** Boletas ya hechas (buscar o completar datos); null si no habla de eso */
@@ -544,6 +600,66 @@ export function parseAiResult(raw: unknown): AiResult | null {
     desactivar.push({ dicho, producto })
   }
 
+  const cambiosProducto: AiProductEdit[] = []
+  for (const c of arr(raw.cambiosProducto, 10)) {
+    if (!isObj(c)) continue
+    const dicho = strOr(c.dicho) ?? ''
+    const producto = intOr(c.producto)
+    if (producto === null && !dicho.trim()) continue
+    const minimo = numOr(c.stockMinimo)
+    const equivale = numOr(c.equivale)
+    cambiosProducto.push({
+      dicho,
+      producto,
+      nombre: strOr(c.nombre),
+      unidad: unitOf(c.unidad) ?? null,
+      equivale: equivale !== null && equivale > 0 ? equivale : null,
+      descripcion: strOr(c.descripcion),
+      stockMinimo: minimo !== null && minimo >= 0 ? minimo : null,
+      categoria: strOr(c.categoria),
+    })
+  }
+
+  const cambiosPresentacion: AiPresentationEdit[] = []
+  for (const c of arr(raw.cambiosPresentacion, 10)) {
+    if (!isObj(c)) continue
+    const cuantas = numOr(c.cuantasBase)
+    cambiosPresentacion.push({
+      dicho: strOr(c.dicho) ?? '',
+      producto: intOr(c.producto),
+      presentacion: intOr(c.presentacion),
+      cuantasBase: cuantas !== null && cuantas > 0 ? cuantas : null,
+      deSiempre: c.deSiempre === true,
+      quitar: c.quitar === true,
+    })
+  }
+
+  const reactivar = arr(raw.reactivar, 10)
+    .map((r) => (isObj(r) ? strOr(r.dicho) : strOr(r)))
+    .filter((r): r is string => !!r && r.trim() !== '')
+
+  const ro = raw.revisarObservaciones
+  const revisarObservaciones =
+    isObj(ro) && (ro.todas === true || Array.isArray(ro.numeros))
+      ? { numeros: arr(ro.numeros, 50).filter(isInt).filter((n) => n > 0), todas: ro.todas === true }
+      : null
+
+  const inf = raw.informe
+  const tipoInforme = isObj(inf)
+    ? (['MOVIMIENTOS', 'VENTAS', 'COSTO', 'POR_ACABARSE', 'OBSERVACIONES', 'CATEGORIA'] as const).find((x) => x === inf.tipo)
+    : undefined
+  const informe: AiReport | null =
+    isObj(inf) && tipoInforme
+      ? {
+          tipo: tipoInforme,
+          dicho: strOr(inf.dicho) ?? '',
+          producto: intOr(inf.producto),
+          periodo: (['HOY', 'AYER', 'SEMANA', 'MES'] as const).find((x) => x === inf.periodo) ?? null,
+          categoria: strOr(inf.categoria),
+        }
+      : null
+
+  const entendi = arr(raw.entendi, 6).filter((e): e is string => typeof e === 'string' && e.trim() !== '')
   const consultas = arr(raw.consultas, 5).filter((c): c is string => typeof c === 'string' && c.trim() !== '')
   for (const o of arr(raw.observaciones, 10)) if (typeof o === 'string') observaciones.push(o)
 
@@ -554,6 +670,12 @@ export function parseAiResult(raw: unknown): AiResult | null {
     conteos,
     productosNuevos,
     desactivar,
+    cambiosProducto,
+    cambiosPresentacion,
+    reactivar,
+    revisarObservaciones,
+    informe,
+    entendi,
     consultas,
     observaciones,
     boletas: parseAiReceipts(raw.boletas),
@@ -572,6 +694,8 @@ PRIMERO decide "intencion" del mensaje NUEVO:
 - CHARLA: saluda, agradece o comenta sin pedir nada.
 Puede cambiar de tema cuando quiera: responde a lo que dice AHORA y no mezcles productos de antes que no nombró.
 
+PALABRAS MAL ESCRITAS O MAL DICTADAS: usa tu criterio. Compara con los productos del catálogo de abajo (los relacionados, sus medidas y marcas), las PISTAS DEL BUSCADOR y lo que se habló antes ("kable mellizo" = Cable mellizo, "trupe" = truper, "kodo" = codo, "pbc" = PVC). Si corriges algo, ponlo en "entendi" como “lo que dijo” → lo que entendiste, para que la persona lo vea antes de guardar. Un producto nuevo va con su "nombre" bien escrito (ortografía corregida, medida como 2", marca con mayúscula), nunca con el error.
+
 "respuesta": en PREGUNTA o CHARLA, contesta corto y cálido (1 a 3 frases) usando SOLO datos del catálogo de abajo: stock = cuántas unidades base hay; cada presentación dice cuántas unidades base trae y su precio. Ejemplo: stock=80 y paquete=10 → "Hay 80 unidades, o sea 8 paquetes de 10." Si el dato no está, dilo sin inventar. En ACCION, null. Si pones "consultas", la app muestra una tabla con precio y stock: en "respuesta" NO repitas precios ni cantidades (null o una frase corta sin números).
 FUERA DE TEMA: si pide algo que no es de la tienda (inventario, precios, ventas, entradas, productos), intencion CHARLA, "consultas" vacía y "respuesta": "Solo puedo ayudarte con la tienda: precios, stock, ventas y lo que llega." No listes productos.
 
@@ -585,6 +709,7 @@ Reglas:
 5. ENTRADA: "costoUnitario" = lo que costó cada unidad de lo que dijo (si dio el total de varias, divídelo); si no lo dice, null. VENTA: "precioUnitario" (cada una) o "precioTotal" (todo junto) solo si dijo a cuánto vendió; si no, ambos null.
 6. "conteos": SOLO si afirma cuánto HAY en total porque lo contó ("conté 30 cintas", "quedan 2 rollos"). Contar no es entrada ni venta. Preguntar o aclarar cantidades NO es un conteo.
 7. "consultas": si pregunta precios o qué hay ("¿a cuánto está el clavo?"), las palabras de lo que busca ("clavo").
+7b. "informe" (intencion PREGUNTA): MOVIMIENTOS ("¿qué movimientos tuvo el cemento?", con "producto"), VENTAS ("¿cuánto vendimos hoy?", "periodo" HOY, AYER, SEMANA o MES), COSTO ("¿a cuánto compramos el alambre?", con "producto"), POR_ACABARSE ("¿qué se está acabando?"), OBSERVACIONES ("¿qué observaciones hay?"), CATEGORIA ("¿qué hay en gasfitería?", con "categoria"). Si no, null.
 8. "observaciones" (solo en ACCION): frases cortas sobre unidades, precios o cantidades dudosas. Si todo está claro, vacío.
 9. VENTA: "metodoPago" EFECTIVO, TARJETA, TRANSFERENCIA o YAPE (Yape o Plin = YAPE) y "cliente" si los dice. ENTRADA: "proveedor" si lo nombra. SALIDA: "motivo" corto. Si no, null.
 10. BOLETA de una venta nueva ("hazme una boleta a nombre de Juan para la I.E. San Juan Bosco, lleva 3 bolsas de cemento"): es una VENTA con "boleta" true, "cliente" = nombre de la persona, "institucion" = colegio, municipalidad o empresa si la dice, "documento" = DNI o RUC si lo dice ("DNI 45678912"), "direccion" si la dice, "formato" TICKET solo si pide ticket (si no, null).
@@ -601,7 +726,11 @@ const EXTRA_PROMPT = `CAMBIOS AL CATÁLOGO (solo si lo pide; si no sabes de qué
 - "cambiosPrecio": cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (precio nuevo exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la que cambia de precio, o null para la marcada con *. El precio de compra NO va aquí (va en costoUnitario). Si no queda claro si es precio de compra o de venta, no lo pongas y pregunta.
 - "presentacionesNuevas": venderlo en otra forma que no tiene ("también véndelo por caja de 25 kilos a 180"): "cuantasBase" = cuántas unidades base trae, "precio" o null.
 - "productosNuevos": registrar un producto sin que haya llegado ni se haya vendido ("agrega foco LED de 9 watts a 8 soles"). Revisa la regla 3 antes. "precio" de venta o null. "stock" = cuántos hay ahora si lo dice ("hay 26", "tengo 10") o null. El stock de un producto nuevo va SIEMPRE en su "stock", nunca en "conteos".
-- "desactivar": quitar un producto del catálogo ("ya no vendemos arena fina, quítala").`
+- "desactivar": quitar un producto del catálogo ("ya no vendemos arena fina, quítala").
+- "reactivar": volver a vender un producto que se quitó ("vuelve a activar la arena fina"): lo que dijo.
+- "cambiosProducto": cambiar datos de un producto que existe; pon SOLO lo que cambia y lo demás null. "nombre" nuevo (bien escrito), "unidad" base nueva y "equivale" = cuántas de la unidad nueva hay en 1 de la antigua (de kilo a unidad, 1 kilo = 40 clavos → 40; si solo corrige el nombre de la unidad, 1), "descripcion" o comentario, "stockMinimo" (desde cuánto avisar que se acaba), "categoria" ("ponlo en gasfitería" → "Gasfitería").
+- "cambiosPresentacion": cambiar una forma de venta que ya tiene: "presentacion" = n, "cuantasBase" nuevo, "deSiempre" true si será la que se usa por defecto, "quitar" true para quitarla. Su precio va en "cambiosPrecio".
+- "revisarObservaciones": marcar observaciones como revisadas, con los "numeros" de la lista que se le mostró o "todas" true.`
 
 const UNIT_LIST = UNITS.join(', ')
 
@@ -613,6 +742,12 @@ const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas
 "presentacionesNuevas":[{"dicho":texto,"producto":#|null,"nombre":texto,"unidad":unidad,"cuantasBase":número,"precio":número|null}],
 "productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null,"stock":número|null}],
 "desactivar":[{"dicho":texto,"producto":#|null}],
+"reactivar":[texto],
+"cambiosProducto":[{"dicho":texto,"producto":#|null,"nombre":texto|null,"unidad":unidad|null,"equivale":número|null,"descripcion":texto|null,"stockMinimo":número|null,"categoria":texto|null}],
+"cambiosPresentacion":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cuantasBase":número|null,"deSiempre":bool,"quitar":bool}],
+"revisarObservaciones":{"numeros":[n],"todas":bool}|null,
+"informe":{"tipo":"MOVIMIENTOS|VENTAS|COSTO|POR_ACABARSE|OBSERVACIONES|CATEGORIA","dicho":texto,"producto":#|null,"periodo":"HOY|AYER|SEMANA|MES"|null,"categoria":texto|null}|null,
+"entendi":[texto],
 "boletas":{"accion":"BUSCAR|DATOS","buscar":texto|null,"fecha":texto|null,"numero":texto|null,"ultima":bool,"formato":"A4|TICKET"|null,"cliente":texto|null,"institucion":texto|null,"documento":texto|null,"direccion":texto|null}|null,
 "consultas":[texto],"observaciones":[texto],"pregunta":texto|null,"tabla":bool}
 "producto" y "candidatos" van como números enteros (sin #). Unidades: ${UNIT_LIST}.
@@ -620,7 +755,7 @@ const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas
 
 /** Palabras que piden cambios al catálogo: solo entonces se manda esa parte de las reglas */
 const CATALOG_CHANGE_WORDS =
-  /precio|cuesta|cuestan|sub[ea]|baj[ae]|aument|rebaj|descuent|%|por ?ciento|presentaci|vend[ae]l[oa]s? (por|en)|agreg|registr|nuevo producto|producto nuevo|quit|borr|elimin|ya no (vend|hay|trae)|desactiv/i
+  /precio|cuesta|cuestan|sub[ea]|baj[ae]|aument|rebaj|descuent|%|por ?ciento|presentaci|vend[ae]l[oa]s? (por|en)|agreg|registr|nuevo producto|producto nuevo|quit|borr|elimin|ya no (vend|hay|trae)|desactiv|activ|nombre|llam|renombr|unidad|descripci|coment|m[ií]nimo|categor|forma de venta|de siempre|por defecto|observaci|revisad/i
 
 /** Cuando un conteo se quitó porque la persona no dijo que contó */
 const COUNT_DROPPED_TEXT =
@@ -735,7 +870,7 @@ export function promptContext(text: string, catalog: CatalogProduct[], history: 
 
 /** Verbos de algo que se guarda (venta, entrada, salida, precio, catálogo) */
 const WRITE_WORDS =
-  /(vend|llego|llegaron|traj|ingres|compre|compraron|compro|descarg|rompi|perdi|vencio|regal|subele|sube |bajale|aument|rebaj|cambia|agreg|registr|quita|borra|elimin|desactiv|anota|guarda|pago con|pagaron|hazme|ponle|llev)/
+  /(vend|llego|llegaron|traj|ingres|compre|compraron|compro|descarg|rompi|perdi|vencio|regal|subele|sube |bajale|aument|rebaj|cambia|agreg|registr|quita|borra|elimin|desactiv|activa|anota|guarda|pago con|pagaron|hazme|ponle|llev|renombr|marca)/
 /** Verbos de quien acaba de contar */
 const COUNT_STATEMENT = /(conte|contamos|contado|conteo)/
 /** Palabras de quien contó lo que hay */
@@ -757,6 +892,10 @@ function hasWrites(ai: AiResult) {
       ai.conteos.length +
       ai.productosNuevos.length +
       ai.desactivar.length +
+      ai.cambiosProducto.length +
+      ai.cambiosPresentacion.length +
+      ai.reactivar.length +
+      (ai.revisarObservaciones ? 1 : 0) +
       (ai.boletas?.accion === 'DATOS' ? 1 : 0) >
     0
   )
@@ -783,6 +922,11 @@ export function guardWrites(ai: AiResult, text: string, hasPending: boolean): Ai
       conteos: [],
       productosNuevos: [],
       desactivar: [],
+      cambiosProducto: [],
+      cambiosPresentacion: [],
+      reactivar: [],
+      revisarObservaciones: null,
+      entendi: [],
       observaciones: [],
       // Buscar boletas es una pregunta; ponerles datos no
       boletas: ai.boletas?.accion === 'BUSCAR' ? ai.boletas : null,
@@ -1063,6 +1207,55 @@ export interface ProposalDeactivation {
   product: CatalogProduct
 }
 
+/** Datos que cambian de un producto (null = queda igual) */
+export interface ProposalProductEdit {
+  key: string
+  said: string
+  product: CatalogProduct
+  name: string | null
+  unit: AssistantUnit | null
+  /** Unidades nuevas en 1 de la antigua: el stock se multiplica y el precio se divide */
+  unitFactor: number
+  /** "" = borrar la descripción */
+  description: string | null
+  minStock: number | null
+  /** "" = quitar la categoría */
+  category: string | null
+}
+
+export interface ProposalPresentationEdit {
+  key: string
+  said: string
+  product: CatalogProduct
+  presentation: CatalogPresentation & { id: string }
+  factor: number | null
+  makeDefault: boolean
+  remove: boolean
+}
+
+/** Volver a activar un producto quitado (lo busca quien tiene acceso a la base) */
+export interface ProposalReactivation {
+  key: string
+  said: string
+  product: { id: string; name: string; stock: number } | null
+}
+
+/** Observación pendiente que se marca como revisada */
+export interface ProposalNoteReview {
+  key: string
+  id: string
+  text: string
+}
+
+/** Informe pedido a la base (historial, ventas, costo, por acabarse…) */
+export interface ProposalReportAsk {
+  kind: ReportKind
+  said: string
+  product: CatalogProduct | null
+  period: ReportPeriod
+  category: string | null
+}
+
 /** Respuesta a "¿a cuánto está…?": no guarda nada */
 export interface ProposalLookup {
   query: string
@@ -1121,6 +1314,18 @@ export interface Proposal {
   counts: ProposalCount[]
   newProducts: ProposalNewProduct[]
   deactivations: ProposalDeactivation[]
+  /** Opcionales: los borradores guardados antes de la etapa 5 no los tienen */
+  productEdits?: ProposalProductEdit[]
+  presentationEdits?: ProposalPresentationEdit[]
+  reactivations?: ProposalReactivation[]
+  noteReviews?: ProposalNoteReview[]
+  /** Qué observaciones marcar (se resuelve con la base a noteReviews) */
+  noteReviewAsk?: { numbers: number[]; all: boolean } | null
+  reportAsk?: ProposalReportAsk | null
+  /** La respuesta del informe con tabla (formato con tablas del chat) */
+  answerRich?: string | null
+  /** Palabras corregidas por la IA, para mostrarlas antes de guardar */
+  understood?: string[]
   lookups: ProposalLookup[]
   notes: ProposalNote[]
   receiptSearch?: ProposalReceiptSearch | null
@@ -1134,6 +1339,12 @@ export interface Proposal {
   table?: boolean | null
   /** Lo que la persona decidió dejar fuera ("Seguir sin eso"), para avisarlo al guardar */
   skipped?: string[]
+}
+
+/** "gasfiteria" → "Gasfiteria": la categoría con mayúscula inicial ("" = sin categoría) */
+export function categoryName(raw: string) {
+  const t = raw.trim().replace(/\s+/g, ' ').slice(0, 40)
+  return t ? t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() : ''
 }
 
 function defaultPresentation(product: CatalogProduct): CatalogPresentation {
@@ -1531,6 +1742,92 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     deactivations.push({ key: `d${index}`, said: d.dicho.slice(0, 120), product })
   })
 
+  const productEdits: ProposalProductEdit[] = []
+  ai.cambiosProducto.forEach((c, index) => {
+    const product = byNumber(c.producto)
+    if (!product) {
+      askWhich('A qué producto le cambio los datos', c.dicho)
+      return
+    }
+    const name = clean(c.nombre, 80)
+    const unit = c.unidad && c.unidad !== product.unit ? c.unidad : null
+    const description = c.descripcion === null ? null : c.descripcion.trim().slice(0, 300)
+    const category = c.categoria === null ? null : categoryName(c.categoria)
+    const edit: ProposalProductEdit = {
+      key: `e${index}`,
+      said: c.dicho.slice(0, 120),
+      product,
+      name: name && name.toLowerCase() !== product.name.toLowerCase() ? name : null,
+      unit,
+      unitFactor: unit ? (c.equivale ?? 1) : 1,
+      description: description !== null && description !== (product.description ?? '') ? description : null,
+      minStock: c.stockMinimo !== null && c.stockMinimo !== product.minStock ? Math.round(c.stockMinimo * 1000) / 1000 : null,
+      category: category !== null && category !== (product.category ?? '') ? category : null,
+    }
+    if (edit.name === null && edit.unit === null && edit.description === null && edit.minStock === null && edit.category === null) return
+    if (!canManage) {
+      addNote(`Pidió cambiar datos de ${product.name}: "${c.dicho.slice(0, 120)}"`, product.id)
+      return
+    }
+    productEdits.push(edit)
+  })
+
+  const presentationEdits: ProposalPresentationEdit[] = []
+  ai.cambiosPresentacion.forEach((c, index) => {
+    const product = byNumber(c.producto)
+    if (!product) {
+      askWhich('De qué producto cambio la forma de venta', c.dicho)
+      return
+    }
+    const pres = presentationAt(product, c.presentacion)
+    if (pres.id === null) {
+      extraAsks.push(`${product.name} se vende por ${pres.name.toLowerCase()} (su unidad base): esa no se puede quitar ni cambiar lo que trae.`)
+      return
+    }
+    const factor = c.cuantasBase !== null && Math.abs(c.cuantasBase - pres.factor) > 1e-9 ? Math.round(c.cuantasBase * 1000) / 1000 : null
+    const makeDefault = c.deSiempre && !pres.isDefault && !c.quitar
+    if (factor === null && !makeDefault && !c.quitar) return
+    if (!canManage) {
+      addNote(`Pidió cambiar la forma de venta ${pres.name} de ${product.name}: "${c.dicho.slice(0, 120)}"`, product.id)
+      return
+    }
+    presentationEdits.push({
+      key: `pe${index}`,
+      said: c.dicho.slice(0, 120),
+      product,
+      presentation: { ...pres, id: pres.id },
+      factor: c.quitar ? null : factor,
+      makeDefault,
+      remove: c.quitar,
+    })
+  })
+
+  const reactivations: ProposalReactivation[] = []
+  ai.reactivar.forEach((said, index) => {
+    if (!canManage) {
+      addNote(`Pidió volver a activar "${said.slice(0, 120)}"`, null)
+      return
+    }
+    reactivations.push({ key: `ra${index}`, said: said.slice(0, 120), product: null })
+  })
+
+  if (ai.revisarObservaciones && !canManage) extraAsks.push('Las observaciones las marca como revisadas un administrador.')
+  const noteReviewAsk =
+    ai.revisarObservaciones && canManage && (ai.revisarObservaciones.todas || ai.revisarObservaciones.numeros.length)
+      ? { numbers: ai.revisarObservaciones.numeros, all: ai.revisarObservaciones.todas }
+      : null
+
+  const inf = ai.informe
+  const reportAsk: ProposalReportAsk | null = inf
+    ? {
+        kind: inf.tipo,
+        said: inf.dicho.slice(0, 80),
+        product: byNumber(inf.producto),
+        period: inf.periodo ?? 'HOY',
+        category: inf.categoria ? categoryName(inf.categoria) : null,
+      }
+    : null
+
   const lookups: ProposalLookup[] = ai.consultas
     .map((q) => {
       const found = lookupProducts(q, catalog)
@@ -1567,7 +1864,17 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       ]
     : []
   const writes =
-    movements.length + priceChanges.length + newPresentations.length + counts.length + newProducts.length + deactivations.length + receiptEdits.length
+    movements.length +
+    priceChanges.length +
+    newPresentations.length +
+    counts.length +
+    newProducts.length +
+    deactivations.length +
+    receiptEdits.length +
+    productEdits.length +
+    presentationEdits.length +
+    reactivations.length +
+    (noteReviewAsk ? 1 : 0)
 
   let question = clean(ai.pregunta, 400)
   if (!question && serverAsks.length) {
@@ -1585,6 +1892,12 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     counts,
     newProducts,
     deactivations,
+    productEdits,
+    presentationEdits,
+    reactivations,
+    noteReviewAsk,
+    reportAsk,
+    understood: ai.soloConversa ? [] : ai.entendi.map((e) => e.trim().slice(0, 80)).slice(0, 4),
     lookups,
     notes,
     receiptSearch,
@@ -1592,7 +1905,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     question: ai.soloConversa ? null : question,
     // La tabla ya muestra precios y stock: no repetirlos en texto
     answer: (lookups.some((l) => l.products.length) && ai.respuesta && /S\/|\d/.test(ai.respuesta) ? null : ai.respuesta) ?? (ai.conteoQuitado ? COUNT_DROPPED_TEXT : null),
-    keepPending: Boolean(ai.soloConversa) || (receiptSearch !== null && writes === 0),
+    keepPending: Boolean(ai.soloConversa) || ((receiptSearch !== null || reportAsk !== null) && writes === 0),
     table: ai.tabla ?? null,
   }
 }

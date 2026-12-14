@@ -10,6 +10,7 @@ import type {
 } from './assistant'
 import { priceTarget } from './assistant'
 import type { ConfirmInput } from './assistant-save'
+import { presentationEditText, productEditText } from './catalog-report'
 import { receiptSummary, type ReceiptFormat } from './receipt-fields'
 
 /**
@@ -310,7 +311,18 @@ function hasContent(p: Proposal) {
     p.movements.some((m) => m.items.length > 0) ||
     p.priceChanges.length + p.newPresentations.length + p.counts.length + p.newProducts.length + p.deactivations.length + p.notes.length >
       0 ||
-    (p.receiptEdits ?? []).some((e) => e.sale)
+    (p.receiptEdits ?? []).some((e) => e.sale) ||
+    catalogEditCount(p) > 0
+  )
+}
+
+/** Cambios de catálogo y observaciones (nombre, unidad, formas de venta, reactivar, revisadas) */
+function catalogEditCount(p: Proposal) {
+  return (
+    (p.productEdits ?? []).length +
+    (p.presentationEdits ?? []).length +
+    (p.reactivations ?? []).filter((r) => r.product).length +
+    (p.noteReviews ?? []).length
   )
 }
 
@@ -366,6 +378,10 @@ function dropForbidden(p: Proposal, isAdmin: boolean): { proposal: Proposal; war
       return { ...m, items: kept }
     })
     .filter((m) => m.items.length > 0)
+  if (!isAdmin && catalogEditCount(p) > 0) {
+    warnings.push('Los cambios del catálogo y de las observaciones solo los hace un administrador; esa parte no se guardará.')
+    return { proposal: { ...p, movements, productEdits: [], presentationEdits: [], reactivations: [], noteReviews: [] }, warnings }
+  }
   return { proposal: { ...p, movements }, warnings }
 }
 
@@ -501,6 +517,7 @@ function movementSummaries(s: ChatState, p: Proposal): MovementSummary[] {
 /** Lo demás del resumen (precios, conteos, productos nuevos…), siempre en líneas */
 function otherSummaryLines(s: ChatState, p: Proposal): string[] {
   const L: string[] = []
+  if (p.understood?.length) L.push(`🔎 Entendí: ${p.understood.slice(0, 6).join('; ')}`)
   for (const e of p.receiptEdits ?? []) {
     if (e.sale) L.push(`🧾 Boleta ${e.sale.saleNumber} (${money(e.sale.total)}): poner ${receiptSummary(e.fields)}`)
   }
@@ -526,6 +543,12 @@ function otherSummaryLines(s: ChatState, p: Proposal): string[] {
   }
   if (p.skipped?.length) L.push(`➖ Queda fuera: ${p.skipped.map((x) => `“${cut(x, 40)}”`).join(', ')}`)
   for (const d of p.deactivations) L.push(`🗑️ Quitar del catálogo: ${d.product.name}`)
+  for (const e of p.productEdits ?? []) L.push(`✏️ ${e.product.name}: ${productEditText(e)}`)
+  for (const e of p.presentationEdits ?? []) L.push(`📦 ${e.product.name}, ${e.presentation.name.toLowerCase()}: ${presentationEditText(e)}`)
+  for (const r of p.reactivations ?? []) {
+    if (r.product) L.push(`♻️ Volver a activar: ${r.product.name} (hay ${fmtQty(r.product.stock)})`)
+  }
+  for (const n of p.noteReviews ?? []) L.push(`✅ Marcar revisada: ${cut(n.text, 80)}`)
   for (const n of p.notes) L.push(`📝 Anoto para revisar: ${cut(n.text, 160)}`)
   return L
 }
@@ -594,7 +617,7 @@ export function mdEscape(t: string) {
 }
 
 /** Tabla Markdown: la primera columna a la izquierda, las demás a la derecha */
-function mdTable(columns: string[], rows: string[][]): string[] {
+export function mdTable(columns: string[], rows: string[][]): string[] {
   return [
     `| ${columns.join(' | ')} |`,
     `|:--|${columns.slice(1).map(() => '--:').join('|')}|`,
@@ -859,6 +882,16 @@ class Parts {
     this.text.push(t)
     this.rich.push(mdEscape(t))
   }
+  /** Respuesta de la IA o de un informe; los informes traen su tabla */
+  addAnswer(p: Proposal | null | undefined) {
+    if (!p?.answer) return false
+    this.text.push(p.answer)
+    if (p.answerRich) {
+      this.rich.push(p.answerRich)
+      this.tables = true
+    } else this.rich.push(mdEscape(p.answer))
+    return true
+  }
   addLookup(p: Proposal) {
     const t = lookupText(p)
     if (!t) return false
@@ -899,8 +932,9 @@ export function replyFor(s: ChatState, isAdmin: boolean, warnings: string[] = []
   const looks = p ? parts.addLookup(p) : false
   if (!ev.hasContent) {
     const q = p?.question
+    const answered = parts.addAnswer(p)
     if (q) parts.add(q)
-    else if (!looks) parts.add('No entendí qué registrar. Cuéntame qué llegó, qué se vendió o qué precio cambia.')
+    else if (!looks && !answered) parts.add('No entendí qué registrar. Cuéntame qué llegó, qué se vendió o qué precio cambia.')
     return parts.reply()
   }
   if (p) parts.addSummary(s, p, ev.summary)
@@ -991,7 +1025,7 @@ export function dropProposal(s: ChatState) {
  */
 export function conversationReply(s: ChatState, p: Proposal, isAdmin: boolean): ChatReply {
   const parts = new Parts()
-  if (p.answer) parts.add(p.answer)
+  parts.addAnswer(p)
   const looks = parts.addLookup(p)
   if (!p.answer && !looks) parts.add('No guardé nada. Cuéntame qué llegó, qué se vendió o pregúntame un precio.')
   const ev = evaluate(s, isAdmin)
@@ -1179,6 +1213,22 @@ export function buildPayload(s: ChatState): ConfirmInput {
     })),
     deactivations: p.deactivations.map((d) => ({ productId: d.product.id })),
     notes: p.notes.map((n) => ({ text: n.text, productId: n.productId })),
+    productEdits: (p.productEdits ?? []).map((e) => ({
+      productId: e.product.id,
+      ...(e.name ? { name: e.name } : {}),
+      ...(e.unit ? { unit: e.unit, unitFactor: e.unitFactor } : {}),
+      ...(e.description !== null ? { description: e.description } : {}),
+      ...(e.minStock !== null ? { minStock: e.minStock } : {}),
+      ...(e.category !== null ? { category: e.category } : {}),
+    })),
+    presentationEdits: (p.presentationEdits ?? []).map((e) => ({
+      presentationId: e.presentation.id,
+      ...(e.factor !== null ? { factor: e.factor } : {}),
+      makeDefault: e.makeDefault,
+      remove: e.remove,
+    })),
+    reactivations: (p.reactivations ?? []).filter((r) => r.product).map((r) => ({ productId: r.product!.id })),
+    noteReviews: (p.noteReviews ?? []).map((n) => ({ id: n.id })),
     receiptEdits: (p.receiptEdits ?? [])
       .filter((e) => e.sale)
       .map((e) => ({ saleId: e.sale!.id, fields: { ...e.fields } })),
