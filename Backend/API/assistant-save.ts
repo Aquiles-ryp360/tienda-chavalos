@@ -55,6 +55,9 @@ const MovementSchema = z.object({
 })
 type Movement = z.infer<typeof MovementSchema>
 
+/** 26 → "26", 2.5 → "2.5" */
+const fmtStock = (n: number) => String(Math.round(n * 1000) / 1000)
+
 export const ConfirmSchema = z.object({
   rawText: z.string().trim().max(2000).optional(),
   movements: z.array(MovementSchema).max(10).default([]),
@@ -90,7 +93,15 @@ export const ConfirmSchema = z.object({
     .max(20)
     .default([]),
   newProducts: z
-    .array(z.object({ name: z.string().trim().min(2).max(120), unit: Unit, price: Money }))
+    .array(
+      z.object({
+        name: z.string().trim().min(2).max(120),
+        unit: Unit,
+        price: Money,
+        /** Cuántos hay al crearlo */
+        stock: z.number().min(0).max(1_000_000).default(0),
+      })
+    )
     .max(10)
     .default([]),
   deactivations: z.array(z.object({ productId: Id })).max(10).default([]),
@@ -353,18 +364,14 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
 
     // 2. Productos nuevos sueltos (sin entrada ni venta)
     for (const np of data.newProducts) {
-      const created = await actions.createQuickProduct({ name: np.name, unit: np.unit, price: np.price, initialStock: 0 })
+      const created = await actions.createQuickProduct({ name: np.name, unit: np.unit, price: np.price, initialStock: np.stock })
       touchedProducts = true
       lines.push({
         name: created.name,
-        text: created.created ? `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)} · stock 0` : 'ya existía, no se creó otro',
+        text: created.created
+          ? `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)} · hay ${fmtStock(np.stock)}`
+          : 'ya existía, no se creó otro',
       })
-      if (created.created) {
-        autoNotes.push({
-          text: `Producto nuevo creado con el asistente: ${created.name} (${np.unit.toLowerCase()}, ${money(np.price)}). Revisar unidad, presentaciones y stock.`,
-          productId: created.id,
-        })
-      }
     }
 
     // 3. Presentaciones nuevas

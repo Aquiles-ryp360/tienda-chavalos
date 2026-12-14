@@ -390,7 +390,10 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
     counts.some((c) => parseNum(qtyText[c.key]) === null || (parseNum(qtyText[c.key]) ?? -1) < 0)
   const badNewProducts = newProducts.some(
     (n) =>
-      n.name.trim().length < 2 || !((parseNum(priceText[n.key]) ?? 0) > 0) || (n.similar.length > 0 && !newOk[n.key])
+      n.name.trim().length < 2 ||
+      !((parseNum(priceText[n.key]) ?? 0) > 0) ||
+      (n.similar.length > 0 && !newOk[n.key]) ||
+      (parseNum(qtyText[n.key]) ?? 0) < 0
   )
   const usedIds = new Set<string>([
     ...items.filter(isReady).map((it) => it.product!.id),
@@ -541,7 +544,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
       L.push(`- Nueva forma de venta de “${r.product.name}”: ${r.name}, trae ${qtyText[r.key] ?? r.factor}`)
     for (const c of counts) L.push(`- Conteo de “${c.product.name}”: hay ${qtyText[c.key] ?? c.qty}`)
     for (const n of newProducts)
-      L.push(`- Producto nuevo “${n.name}” (${n.unit.toLowerCase()}), precio ${priceText[n.key] || '?'}`)
+      L.push(`- Producto nuevo “${n.name}” (${n.unit.toLowerCase()}), precio ${priceText[n.key] || '?'}, hay ${qtyText[n.key] || '?'}`)
     for (const d of deactivations) L.push(`- Quitar del catálogo “${d.product.name}”`)
     for (const n of notes) L.push(`- Observación: ${n.text}`)
     if (proposal.question) L.push(`Pregunta que hice: ${proposal.question}`)
@@ -620,6 +623,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
     }
     for (const n of p.newProducts) {
       if (n.price !== null) price[n.key] = n.price.toFixed(2)
+      if (n.stock !== null) qty[n.key] = fmtQty(n.stock)
       if (newOkMemory.current.has(norm(n.name))) ok[n.key] = true
     }
     setQtyText(qty)
@@ -1014,6 +1018,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
             name: n.name.trim(),
             unit: n.unit,
             price: parseNum(priceText[n.key])!,
+            stock: parseNum(qtyText[n.key]) ?? 0,
           })),
           deactivations: deactivations.map((d) => ({ productId: d.product.id })),
           notes: notes.map((n) => ({ text: n.text, productId: n.productId })),
@@ -1494,7 +1499,7 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
 
         {newProducts.length > 0 && (
           <div className={styles.block}>
-            <div className={styles.label}>➕ Producto nuevo en el catálogo (stock 0)</div>
+            <div className={styles.label}>➕ Producto nuevo en el catálogo</div>
             <ul className={styles.items}>
               {newProducts.map((n) => (
                 <li key={n.key} className={`${styles.item} ${styles.newItem}`}>
@@ -1564,6 +1569,16 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
                         placeholder="S/"
                         value={priceText[n.key] ?? ''}
                         onChange={(e) => setPriceText({ ...priceText, [n.key]: e.target.value })}
+                      />
+                    </label>
+                    <label className={styles.field}>
+                      <span>Cuántos hay</span>
+                      <input
+                        className={styles.input}
+                        inputMode="decimal"
+                        placeholder="0"
+                        value={qtyText[n.key] ?? ''}
+                        onChange={(e) => setQtyText({ ...qtyText, [n.key]: e.target.value })}
                       />
                     </label>
                   </div>

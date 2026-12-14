@@ -333,6 +333,8 @@ interface AiNewProduct {
   nombre: string
   unidad: AssistantUnit
   precio: number | null
+  /** Cuántos hay ahora, si lo dijo */
+  stock: number | null
 }
 
 interface AiDeactivate {
@@ -523,7 +525,14 @@ export function parseAiResult(raw: unknown): AiResult | null {
   const productosNuevos: AiNewProduct[] = []
   for (const p of arr(raw.productosNuevos, 10)) {
     if (!isObj(p) || typeof p.nombre !== 'string' || !p.nombre.trim()) continue
-    productosNuevos.push({ dicho: strOr(p.dicho) ?? p.nombre, nombre: p.nombre, unidad: unitOf(p.unidad) ?? 'UNIDAD', precio: numOr(p.precio) })
+    const stock = numOr(p.stock)
+    productosNuevos.push({
+      dicho: strOr(p.dicho) ?? p.nombre,
+      nombre: p.nombre,
+      unidad: unitOf(p.unidad) ?? 'UNIDAD',
+      precio: numOr(p.precio),
+      stock: stock !== null && stock >= 0 ? stock : null,
+    })
   }
 
   const desactivar: AiDeactivate[] = []
@@ -591,7 +600,7 @@ LO PENDIENTE: si tu último mensaje empieza con "Así está la propuesta", hay a
 const EXTRA_PROMPT = `CAMBIOS AL CATÁLOGO (solo si lo pide; si no sabes de qué producto habla, "producto" null y lo que dijo en "dicho"):
 - "cambiosPrecio": cambiar el precio de VENTA guardado ("súbele", "auméntale 2 soles", "ahora cuesta 25", "bájale 10%"). "modo": FIJO (precio nuevo exacto), MONTO (sumar o restar soles; negativo para bajar) o PORCENTAJE (negativo para bajar). "presentacion" = la que cambia de precio, o null para la marcada con *. El precio de compra NO va aquí (va en costoUnitario). Si no queda claro si es precio de compra o de venta, no lo pongas y pregunta.
 - "presentacionesNuevas": venderlo en otra forma que no tiene ("también véndelo por caja de 25 kilos a 180"): "cuantasBase" = cuántas unidades base trae, "precio" o null.
-- "productosNuevos": registrar un producto sin que haya llegado ni se haya vendido ("agrega foco LED de 9 watts a 8 soles"). Revisa la regla 3 antes. "precio" de venta o null.
+- "productosNuevos": registrar un producto sin que haya llegado ni se haya vendido ("agrega foco LED de 9 watts a 8 soles"). Revisa la regla 3 antes. "precio" de venta o null. "stock" = cuántos hay ahora si lo dice ("hay 26", "tengo 10") o null. El stock de un producto nuevo va SIEMPRE en su "stock", nunca en "conteos".
 - "desactivar": quitar un producto del catálogo ("ya no vendemos arena fina, quítala").`
 
 const UNIT_LIST = UNITS.join(', ')
@@ -602,7 +611,7 @@ const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas
 "conteos":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número}],
 "cambiosPrecio":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"modo":"FIJO|MONTO|PORCENTAJE","valor":número}],
 "presentacionesNuevas":[{"dicho":texto,"producto":#|null,"nombre":texto,"unidad":unidad,"cuantasBase":número,"precio":número|null}],
-"productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null}],
+"productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null,"stock":número|null}],
 "desactivar":[{"dicho":texto,"producto":#|null}],
 "boletas":{"accion":"BUSCAR|DATOS","buscar":texto|null,"fecha":texto|null,"numero":texto|null,"ultima":bool,"formato":"A4|TICKET"|null,"cliente":texto|null,"institucion":texto|null,"documento":texto|null,"direccion":texto|null}|null,
 "consultas":[texto],"observaciones":[texto],"pregunta":texto|null,"tabla":bool}
@@ -1042,7 +1051,9 @@ export interface ProposalNewProduct {
   name: string
   unit: AssistantUnit
   price: number | null
-  /** Productos parecidos que ya existen (hay que confirmar que es otro) */
+  /** Cuántos hay ahora (null = falta preguntarlo) */
+  stock: number | null
+  /** Productos parecidos que ya existen (se avisa en el resumen) */
   similar: CatalogProduct[]
 }
 
@@ -1121,6 +1132,8 @@ export interface Proposal {
   keepPending?: boolean
   /** Mostrar ventas, llegadas y salidas como tabla (lo decide la IA; null = según cuántos productos) */
   table?: boolean | null
+  /** Lo que la persona decidió dejar fuera ("Seguir sin eso"), para avisarlo al guardar */
+  skipped?: string[]
 }
 
 function defaultPresentation(product: CatalogProduct): CatalogPresentation {
@@ -1460,11 +1473,33 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
     })
   })
 
+  const newProducts: ProposalNewProduct[] = []
+  ai.productosNuevos.forEach((p, index) => {
+    const name = clean(p.nombre, 80)
+    if (!name) return
+    newProducts.push({
+      key: `np${index}`,
+      said: p.dicho.slice(0, 120),
+      name,
+      unit: p.unidad,
+      price: p.precio !== null && p.precio > 0 ? round2(p.precio) : null,
+      stock: p.stock !== null ? Math.round(p.stock * 1000) / 1000 : null,
+      similar: findSimilar(name, p.dicho, catalog),
+    })
+  })
+
   const counts: ProposalCount[] = []
   ai.conteos.forEach((c, index) => {
     const product = byNumber(c.producto)
     if (!(c.cantidad >= 0)) return
     if (!product) {
+      // "agrega codo de 2 a 6 soles, hay 26": el conteo es el stock del producto nuevo
+      const asNew = findSimilar(c.dicho, c.dicho, newProducts.map((n) => ({ id: n.key, name: n.name })), 1)[0]
+      const np = asNew && newProducts.find((n) => n.key === asNew.id)
+      if (np) {
+        if (np.stock === null) np.stock = Math.round(c.cantidad * 1000) / 1000
+        return
+      }
       askWhich(`Qué producto contaste (${fmtNum(c.cantidad)})`, c.dicho)
       return
     }
@@ -1477,20 +1512,6 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       return
     }
     counts.push({ key: `c${index}`, product, presentationId: pres.id, qty: Math.round(c.cantidad * 1000) / 1000 })
-  })
-
-  const newProducts: ProposalNewProduct[] = []
-  ai.productosNuevos.forEach((p, index) => {
-    const name = clean(p.nombre, 80)
-    if (!name) return
-    newProducts.push({
-      key: `np${index}`,
-      said: p.dicho.slice(0, 120),
-      name,
-      unit: p.unidad,
-      price: p.precio !== null && p.precio > 0 ? round2(p.precio) : null,
-      similar: findSimilar(name, p.dicho, catalog),
-    })
   })
 
   const deactivations: ProposalDeactivation[] = []

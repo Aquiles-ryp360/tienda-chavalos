@@ -240,7 +240,7 @@ async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks):
   const result = await saveConfirmed(buildPayload(draft.state), contact.user)
   hooks.onSaved?.(result)
   if (result.status === 201 || result.status === 207) {
-    const text = savedText(result.body)
+    const text = savedText({ ...result.body, skipped: draft.state.proposal?.skipped })
     const toSend = receiptsToSend(draft.state.proposal!, result.body)
     // Lo guardado se suelta, pero la charla sigue (para preguntas como "¿y cuánto quedó?")
     const s = draft.state
