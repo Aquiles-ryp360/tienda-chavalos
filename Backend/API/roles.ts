@@ -15,6 +15,11 @@ export const isAdminRole = (role: string): boolean => role === 'ADMIN' || role =
 /** Solo el superadmin: lo técnico (bot, panel, importar). */
 export const isSuperRole = (role: string): boolean => role === 'SUPERADMIN'
 
+const ROLE_LABELS: Record<Role, string> = { SUPERADMIN: 'Superadmin', ADMIN: 'Administrador', CAJERO: 'Cajero' }
+
+/** Nombre del rol para mostrar a la persona */
+export const roleLabel = (role: string): string => ROLE_LABELS[role as Role] ?? role
+
 export interface AccessActor { id: string; role: string }
 export interface AccessTarget { id: string; role: string }
 export interface AccessChange {
