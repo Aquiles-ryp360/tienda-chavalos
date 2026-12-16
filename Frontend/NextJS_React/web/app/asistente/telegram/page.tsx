@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireCajeroOrAdmin } from '@/lib/auth-session'
 import { getBot, getWebhookInfo, telegramToken } from '@/lib/telegram'
 import { TelegramView } from '@/ui/pages/asistente/TelegramView'
-import { listContacts } from '@backend/API/chat-assistant'
+import { listContacts, listPendingLinks } from '@backend/API/chat-assistant'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +16,7 @@ export default async function TelegramPage() {
   }
   const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
   const isSuper = user.role === 'SUPERADMIN'
-  const [bot, webhook, contacts, users] = await Promise.all([
+  const [bot, webhook, contacts, users, pending] = await Promise.all([
     getBot(),
     isSuper ? getWebhookInfo() : Promise.resolve(null),
     listContacts(isAdmin ? undefined : user.id).catch(() => []),
@@ -27,6 +27,7 @@ export default async function TelegramPage() {
           orderBy: { fullName: 'asc' },
         })
       : Promise.resolve([]),
+    isAdmin ? listPendingLinks('TELEGRAM').catch(() => []) : Promise.resolve([]),
   ])
   return (
     <TelegramView
@@ -37,6 +38,7 @@ export default async function TelegramPage() {
       webhookError={webhook?.lastError ?? null}
       contacts={contacts}
       users={users.map((u) => ({ id: u.id, fullName: u.fullName, role: u.role }))}
+      pending={pending}
     />
   )
 }

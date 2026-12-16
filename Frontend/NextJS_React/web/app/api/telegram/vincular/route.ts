@@ -16,9 +16,10 @@ function authStatus(message?: string) {
 
 /**
  * POST /api/telegram/vincular  { userId? }
- * Crea un enlace de un solo uso (vence en 15 minutos) que conecta un chat de
- * Telegram con un usuario. Cada persona puede pedir el suyo; un administrador
- * puede pedirlo para otra persona de la tienda (y mandárselo).
+ * Crea un enlace de un solo uso que conecta un chat de Telegram con un usuario.
+ * Cada persona puede pedir el suyo (vence en 15 minutos); un administrador
+ * puede pedirlo para otra persona de la tienda y mandárselo (ese no vence,
+ * pero queda inutilizado apenas lo abren en Telegram).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -40,12 +41,12 @@ export async function POST(request: NextRequest) {
         { status: 503 }
       )
     }
-    const { code, expiresAt } = await chat.createLinkCode(targetId, 'TELEGRAM')
+    const { code, expiresAt } = await chat.createLinkCode(targetId, 'TELEGRAM', { forOther: targetId !== user.id })
     return NextResponse.json({
       url: `https://t.me/${bot.username}?start=${code}`,
       bot: bot.username,
       userName: target.fullName,
-      expiresAt: expiresAt.toISOString(),
+      expiresAt: chat.linkNeverExpires(expiresAt) ? null : expiresAt.toISOString(),
     })
   } catch (error: unknown) {
     const message = getErrorMessage(error)
@@ -53,5 +54,25 @@ export async function POST(request: NextRequest) {
     if (status) return NextResponse.json({ error: message }, { status })
     console.error('Error en POST /api/telegram/vincular:', error)
     return NextResponse.json({ error: 'No se pudo crear el enlace.' }, { status: 500 })
+  }
+}
+
+/** DELETE /api/telegram/vincular  { code }: anula un enlace sin usar (solo administradores) */
+export async function DELETE(request: NextRequest) {
+  try {
+    const user = await requireCajeroOrAdmin()
+    if (user.role !== UserRole.ADMIN && user.role !== UserRole.SUPERADMIN) {
+      return NextResponse.json({ error: 'Solo un administrador puede anular enlaces.' }, { status: 403 })
+    }
+    const body = (await request.json().catch(() => ({}))) as { code?: unknown }
+    const ok = typeof body.code === 'string' && (await chat.revokeLinkCode(body.code, 'TELEGRAM'))
+    if (!ok) return NextResponse.json({ error: 'Ese enlace ya se usó o ya no sirve.' }, { status: 404 })
+    return NextResponse.json({ ok: true })
+  } catch (error: unknown) {
+    const message = getErrorMessage(error)
+    const status = authStatus(message)
+    if (status) return NextResponse.json({ error: message }, { status })
+    console.error('Error en DELETE /api/telegram/vincular:', error)
+    return NextResponse.json({ error: 'No se pudo anular el enlace.' }, { status: 500 })
   }
 }
