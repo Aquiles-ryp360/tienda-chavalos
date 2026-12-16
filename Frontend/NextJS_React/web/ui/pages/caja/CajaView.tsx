@@ -22,6 +22,7 @@ import { useSmartProductSearch } from '@/ui/hooks/useSmartProductSearch'
 import styles from './caja.module.css'
 import { isAdminRole } from '@backend/API/roles'
 import { unitName } from '@backend/API/catalog-report'
+import { stockStatus } from '@backend/API/stock-status'
 
 // Unidades que permiten decimales (consistente con backend)
 const FRACTIONABLE_UNITS = new Set(['KILO', 'LITRO', 'METRO', 'CAJA', 'PAQUETE', 'ROLLO'])
@@ -1116,15 +1117,17 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
       <div className={styles.container}>
         <div className={styles.layout}>
           <div className={styles.section}>
-            <h2 className={styles.sectionTitle}>Vender</h2>
+            <div className={styles.topBand}>
+              <h1 className={styles.sectionTitle}>Vender</h1>
 
-            <div className={styles.searchBox}>
-              <SearchBar
-                value={search}
-                onChange={setSearch}
-                placeholder="Nombre, código o SKU..."
-                loading={isSearching || isStale}
-              />
+              <div className={styles.searchBox}>
+                <SearchBar
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Buscar producto"
+                  loading={isSearching || isStale}
+                />
+              </div>
             </div>
 
             <div
@@ -1135,8 +1138,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
                 <div className={styles.noResults}>No se encontraron productos</div>
               )}
               {products.map((product) => {
-                const stock = Number(product.stock)
-                const low = stock > 0 && stock <= Number(product.minStock)
+                const status = stockStatus(product)
                 const lines = inCartCount.get(product.id) ?? 0
                 return (
                   <button
@@ -1148,13 +1150,16 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
                     <span className={styles.productCardInfo}>
                       <span className={styles.productName}>{product.name}</span>
                       <span className={styles.productMeta}>
-                        <span className={`${styles.productStock} ${stock <= 0 ? styles.stockOut : low ? styles.stockLow : ''}`}>
-                          {stock <= 0 ? 'Agotado' : `Quedan ${stock} ${unitName(String(product.unit), stock)}`}
+                        <span className={`${styles.productStock} ${status.kind === 'out' ? styles.stockOut : status.kind === 'low' ? styles.stockLow : ''}`}>
+                          {status.short}
                         </span>
                         <span className={styles.productSku}>{product.sku}</span>
                       </span>
                     </span>
-                    <span className={styles.productPrice}>{formatMoneyPEN(product.price)}</span>
+                    <span className={styles.productPriceBox}>
+                      <span className={styles.productPrice}>{formatMoneyPEN(product.price)}</span>
+                      <span className={styles.productPer}>por {unitName(String(product.unit), 1)}</span>
+                    </span>
                     <span className={styles.productAdd} aria-hidden>{lines ? '✓' : '+'}</span>
                   </button>
                 )

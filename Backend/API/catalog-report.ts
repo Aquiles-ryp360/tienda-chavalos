@@ -5,6 +5,7 @@
  */
 import type { CatalogProduct, ProposalPresentationEdit, ProposalProductEdit, ReportPeriod } from './assistant'
 import { limaDayRange } from './receipt-fields'
+import { needsRestock } from './stock-status'
 
 export interface ReportTable {
   title: string
@@ -123,7 +124,7 @@ export function costReport(
 /** Los que tienen igual o menos que su stock mínimo, los más urgentes primero */
 export function lowStockReport(catalog: CatalogProduct[]): ReportTable {
   const low = catalog
-    .filter((p) => p.minStock !== undefined && p.stock <= p.minStock)
+    .filter((p) => p.minStock !== undefined && needsRestock(p.stock, p.minStock))
     .sort((a, b) => a.stock - (a.minStock ?? 0) - (b.stock - (b.minStock ?? 0)))
     .slice(0, 15)
   return {

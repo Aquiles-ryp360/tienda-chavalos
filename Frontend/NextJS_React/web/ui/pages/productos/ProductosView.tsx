@@ -13,6 +13,8 @@ import { useBackgroundCatalogSync } from '@/ui/hooks/useBackgroundCatalogSync'
 import { useSmartProductSearch } from '@/ui/hooks/useSmartProductSearch'
 import styles from './productos.module.css'
 import { isAdminRole } from '@backend/API/roles'
+import { unitName } from '@backend/API/catalog-report'
+import { stockStatus } from '@backend/API/stock-status'
 
 function normalizeProductName(value: string) {
   return value.trim().replace(/\s+/g, ' ')
@@ -44,6 +46,77 @@ interface FormErrors {
   stock?: string
   minStock?: string
   unit?: string
+}
+
+/** Ficha de un producto en el celular: sus datos y, para quien puede, Editar y Eliminar */
+function ProductSheet({
+  product,
+  canEdit,
+  onClose,
+  onEdit,
+  onDelete,
+}: {
+  product: Product
+  canEdit: boolean
+  onClose: () => void
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const status = stockStatus(product)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div className={styles.sheetOverlay} onClick={onClose}>
+      <div
+        className={styles.sheet}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ficha-producto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className={styles.sheetHandle} aria-hidden />
+        <div className={styles.sheetHead}>
+          <h2 id="ficha-producto" className={styles.sheetTitle}>{product.name}</h2>
+          <p className={styles.sheetSub}>
+            {product.sku} · se vende por {unitName(product.unit, 1)}
+          </p>
+        </div>
+        <div className={styles.sheetStats}>
+          <div className={styles.sheetStat}>
+            <span className={styles.sheetStatLabel}>Precio</span>
+            <span className={styles.sheetStatValue}>{formatMoneyPEN(product.price)}</span>
+          </div>
+          <div className={`${styles.sheetStat} ${styles[`statBox_${status.kind}`] ?? ''}`}>
+            <span className={styles.sheetStatLabel}>{status.kind === 'out' || status.kind === 'inactive' ? 'Estado' : 'Quedan'}</span>
+            <span className={styles.sheetStatValue}>
+              {status.kind === 'out' || status.kind === 'inactive' ? status.label : product.stock}
+            </span>
+          </div>
+          <div className={styles.sheetStat}>
+            <span className={styles.sheetStatLabel}>Avisar con</span>
+            <span className={styles.sheetStatValue}>{product.minStock}</span>
+          </div>
+        </div>
+        {canEdit && (
+          <Button variant="primary" onClick={onEdit} className={styles.sheetEdit}>
+            Editar producto
+          </Button>
+        )}
+        {canEdit && (
+          <button type="button" className={styles.sheetDelete} onClick={onDelete}>
+            Eliminar producto
+          </button>
+        )}
+        <button type="button" className={styles.sheetClose} onClick={onClose}>
+          Cerrar
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: ProductosViewProps) {
@@ -83,6 +156,8 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
 
   const [showModal, setShowModal] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  // Ficha del producto que se tocó en la lista del celular
+  const [detail, setDetail] = useState<Product | null>(null)
   const [createSuccessVisible, setCreateSuccessVisible] = useState(false)
   const [formData, setFormData] = useState<FormData>({
     sku: '',
@@ -549,85 +624,34 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
               )}
             </div>
 
-            {/* Mobile Cards View */}
-            <div className={styles.productsGrid}>
+            {/* Celular: lista compacta; al tocar un producto se abre su ficha */}
+            <ul className={styles.productList}>
               {products.map((product) => {
-                const isInactive = !product.isActive
-                const isLowStock = product.stock <= product.minStock
-                const isOutOfStock = product.stock === 0
-                let statusBadge
-                
-                if (isInactive) {
-                  statusBadge = <span className={`${styles.badge} ${styles.badgeWarning}`}><span className={styles.stockDot} style={{ background: '#6b7280' }} />Inactivo</span>
-                } else if (isOutOfStock) {
-                  statusBadge = <span className={`${styles.badge} ${styles.badgeDanger}`}><span className={styles.stockDot} style={{ background: 'var(--stock-out)' }} />Agotado</span>
-                } else if (isLowStock) {
-                  statusBadge = <span className={`${styles.badge} ${styles.badgeWarning}`}><span className={styles.stockDot} style={{ background: 'var(--stock-reorder)' }} />Reordenar</span>
-                } else {
-                  statusBadge = <span className={`${styles.badge} ${styles.badgeSuccess}`}><span className={styles.stockDot} style={{ background: 'var(--stock-available)' }} />Disponible</span>
-                }
-
+                const status = stockStatus(product)
                 return (
-                  <div key={product.id} className={styles.productCard}>
-                    <div className={styles.cardHeader}>
-                      <div className={styles.cardHeaderLeft}>
-                        <span className={styles.cardSku}>{product.sku}</span>
-                        <h3 className={styles.cardName}>{product.name}</h3>
-                      </div>
-                      <div className={styles.cardBadge}>
-                        {statusBadge}
-                      </div>
-                    </div>
-
-                    <div className={styles.cardDetails}>
-                      <div className={styles.cardDetailItem}>
-                        <span className={styles.cardDetailLabel}>Precio</span>
-                        <span className={`${styles.cardDetailValue} ${styles.price}`}>
-                          {formatMoneyPEN(product.price)}
-                        </span>
-                      </div>
-                      <div className={styles.cardDetailItem}>
-                        <span className={styles.cardDetailLabel}>Unidad</span>
-                        <span className={styles.cardDetailValue}>{product.unit}</span>
-                      </div>
-                      <div className={styles.cardDetailItem}>
-                        <span className={styles.cardDetailLabel}>Stock</span>
-                        <span className={`${styles.cardDetailValue} ${isLowStock ? styles.warning : ''}`}>
-                          {product.stock}
-                        </span>
-                      </div>
-                      <div className={styles.cardDetailItem}>
-                        <span className={styles.cardDetailLabel}>Mín.</span>
-                        <span className={styles.cardDetailValue}>{product.minStock}</span>
-                      </div>
-                    </div>
-
-                    <div className={styles.cardActions}>
-                      {canEdit && (
-                        <button
-                          className={styles.cardActionBtn}
-                          onClick={() => handleEdit(product)}
-                          aria-label={`Editar ${product.name}`}
-                        >
-                          <span>✏️</span>
-                          <span>Editar</span>
-                        </button>
-                      )}
-                      {canEdit && (
-                        <button
-                          className={`${styles.cardActionBtn} ${styles.danger}`}
-                          onClick={() => handleDeleteProduct(product.id)}
-                          aria-label={`Eliminar ${product.name}`}
-                        >
-                          <span>🗑️</span>
-                          <span>Eliminar</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                  <li key={product.id}>
+                    <button
+                      type="button"
+                      className={styles.productRow}
+                      onClick={() => setDetail(product)}
+                      aria-label={`Ver ${product.name}`}
+                    >
+                      <span className={styles.rowInfo}>
+                        <span className={styles.rowName}>{product.name}</span>
+                        <span className={styles.rowSku}>{product.sku}</span>
+                      </span>
+                      <span className={styles.rowRight}>
+                        <span className={styles.rowPrice}>{formatMoneyPEN(product.price)}</span>
+                        <span className={`${styles.rowStock} ${styles[`stock_${status.kind}`]}`}>{status.short}</span>
+                      </span>
+                      <svg className={styles.rowChevron} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="m9 6 6 6-6 6" />
+                      </svg>
+                    </button>
+                  </li>
                 )
               })}
-            </div>
+            </ul>
 
             {/* Desktop Table View */}
             <div className={styles.tableWrapper}>
@@ -739,6 +763,22 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
           </>
         )}
       </div>
+
+      {detail && (
+        <ProductSheet
+          product={detail}
+          canEdit={canEdit}
+          onClose={() => setDetail(null)}
+          onEdit={() => {
+            setDetail(null)
+            handleEdit(detail)
+          }}
+          onDelete={() => {
+            setDetail(null)
+            handleDeleteProduct(detail.id)
+          }}
+        />
+      )}
 
       {showModal && (
         <div className={styles.modalOverlay} ref={modalRef} onClick={handleModalBackdropClick}>

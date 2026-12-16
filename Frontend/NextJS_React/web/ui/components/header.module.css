@@ -148,3 +148,73 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
+
+/* ============================================
+   ESTILO TALLER: banda oscura, más baja
+   ============================================ */
+.header {
+  background: var(--ink);
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+.container {
+  min-height: 52px;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.brand {
+  color: var(--on-ink);
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.brandLogo {
+  width: 32px;
+  height: 32px;
+}
+
+.navLink {
+  color: #d6d3d1;
+}
+
+.navLink:hover,
+.navLink.active {
+  color: #fbbf24;
+  background: var(--ink-soft);
+}
+
+.userName {
+  color: var(--on-ink);
+}
+
+.userRole {
+  color: var(--ink);
+  background: #fbbf24;
+}
+
+@media (min-width: 768px) {
+  .brand {
+    font-size: 1.5rem;
+  }
+
+  .userInfo {
+    border-left-color: #44403c;
+  }
+}
+
+.userInfo .logout {
+  color: var(--on-ink);
+  background: transparent;
+  border-color: #57534e;
+}
+
+.userInfo .logout:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--on-ink);
+  border-color: var(--on-ink);
+}
