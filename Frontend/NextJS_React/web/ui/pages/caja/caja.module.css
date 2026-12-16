@@ -147,6 +147,7 @@
   transition: var(--transition-fast);
   background: var(--card);
   min-height: 76px;
+  flex-shrink: 0;
   text-align: left;
   font: inherit;
   color: var(--text);

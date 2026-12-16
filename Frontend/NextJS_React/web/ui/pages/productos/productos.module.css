@@ -383,7 +383,6 @@
 
 /* Table Cell Styles */
 .skuCell {
-  font-family: 'Courier New', monospace;
   font-weight: var(--font-semibold);
 }
 
@@ -395,7 +394,6 @@
   border-radius: var(--radius);
   font-weight: var(--font-semibold);
   font-size: var(--font-sku, var(--font-xs));
-  font-family: 'Courier New', monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -425,16 +423,13 @@
   background: var(--primary-bg);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
-  font-family: 'Courier New', monospace;
   font-size: var(--font-sku, var(--font-sm));
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
 }
 
 .stockCell {
   text-align: center;
   font-weight: var(--font-semibold);
-  font-family: 'Courier New', monospace;
 }
 
 .stockCell .stockWarning {
@@ -594,7 +589,6 @@
   border-radius: var(--radius-md);
   font-weight: var(--font-bold);
   font-size: var(--font-sku, var(--font-sm));
-  font-family: 'Courier New', monospace;
   margin-bottom: var(--space-3);
   letter-spacing: 0.5px;
   font-variant-numeric: tabular-nums;
@@ -643,7 +637,6 @@
 
 .cardDetailValue.price {
   color: var(--primary);
-  font-family: 'Courier New', monospace;
   font-size: var(--font-price, var(--font-xl));
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
