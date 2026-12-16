@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import styles from './bottomNav.module.css'
+import { isAdminRole, isSuperRole } from '@backend/API/roles'
 
 interface BottomNavProps {
   userRole: string
@@ -54,14 +55,14 @@ export function BottomNav({ userRole, isCartOpen = false }: BottomNavProps) {
         <span className={styles.label}>Pagos</span>
       </Link>
 
-      {(userRole === 'ADMIN' || userRole === 'SUPERADMIN') && (
+      {isAdminRole(userRole) && (
         <Link href="/dashboard/acceso" className={`${styles.navItem} ${isActive('/dashboard/acceso')}`}>
           <span className={styles.icon}>🔑</span>
           <span className={styles.label}>Acceso</span>
         </Link>
       )}
 
-      {userRole === 'SUPERADMIN' && (
+      {isSuperRole(userRole) && (
         <Link href="/panel" className={`${styles.navItem} ${isActive('/panel')}`}>
           <span className={styles.icon}>⚙️</span>
           <span className={styles.label}>Panel</span>

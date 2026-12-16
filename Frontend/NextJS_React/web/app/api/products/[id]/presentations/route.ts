@@ -10,6 +10,7 @@ import {
 } from '@/lib/api-utils'
 import { CACHE_TAGS } from '@/lib/cache-tags'
 import * as productsAPI from '@backend/API/products'
+import { isAdminRole } from '@backend/API/roles'
 import { ProductUnit } from '@web/lib/db'
 
 const productUnits = new Set(Object.values(ProductUnit))
@@ -28,7 +29,7 @@ export async function POST(
   try {
     const user = await requireAuth()
 
-    if (user.role !== 'ADMIN') {
+    if (!isAdminRole(user.role)) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
     }
 
@@ -91,7 +92,7 @@ export async function DELETE(request: NextRequest) {
   try {
     const user = await requireAuth()
 
-    if (user.role !== 'ADMIN') {
+    if (!isAdminRole(user.role)) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
     }
 

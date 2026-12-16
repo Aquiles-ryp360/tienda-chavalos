@@ -7,6 +7,7 @@ import { Button } from '@/ui/components/Button'
 import { BUSINESS_TIME_ZONE } from '@/lib/business-time'
 import type { SerializedEntry } from '@backend/API/entries'
 import styles from './entradas.module.css'
+import { isAdminRole } from '@backend/API/roles'
 
 interface Presentation {
   id: string
@@ -53,7 +54,7 @@ function fmtQty(n: number) {
 }
 
 export function EntradasView({ user, initialEntries }: EntradasViewProps) {
-  const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
+  const isAdmin = isAdminRole(user.role)
   const [entries, setEntries] = useState<SerializedEntry[]>(initialEntries)
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<ProductOption[]>([])

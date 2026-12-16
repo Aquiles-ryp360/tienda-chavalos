@@ -3,6 +3,7 @@ import { requireCajeroOrAdmin } from '@/lib/auth-session'
 import { AsistenteView } from '@/ui/pages/asistente/AsistenteView'
 import { hasGroqKey } from '@backend/API/assistant'
 import { countPendingNotes } from '@backend/API/assistant-actions'
+import { isAdminRole } from '@backend/API/roles'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,7 @@ export default async function AsistentePage() {
     redirect('/login')
   }
 
-  const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
+  const isAdmin = isAdminRole(user.role)
   const pendingNotes = isAdmin ? await countPendingNotes().catch(() => 0) : 0
 
   return (

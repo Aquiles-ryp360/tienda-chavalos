@@ -2,6 +2,7 @@ import { cookies } from 'next/headers'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { UserRole } from '@prisma/client'
 import { auth as googleAuth } from '@/lib/auth-google'
+import { isAdminRole, isSuperRole } from '@backend/API/roles'
 
 export interface SessionUser {
   id: string
@@ -161,7 +162,7 @@ export async function requireAuth(): Promise<SessionUser> {
  */
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireAuth()
-  if (user.role !== UserRole.ADMIN && user.role !== UserRole.SUPERADMIN) {
+  if (!isAdminRole(user.role)) {
     throw new Error('Requiere rol ADMIN o SUPERADMIN')
   }
   return user
@@ -172,7 +173,7 @@ export async function requireAdmin(): Promise<SessionUser> {
  */
 export async function requireSuperAdmin(): Promise<SessionUser> {
   const user = await requireAuth()
-  if (user.role !== UserRole.SUPERADMIN) {
+  if (!isSuperRole(user.role)) {
     throw new Error('Requiere rol SUPERADMIN')
   }
   return user

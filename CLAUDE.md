@@ -19,6 +19,7 @@ App de inventario y ventas de la tienda familiar. Todo en español: código come
   - `assistant.ts`, `assistant-match.ts`: la IA (Groq) y la propuesta de lo que se guardará.
   - `assistant-save.ts`: el único guardado de lo que propone el asistente (web y chats).
   - `chat-flow.ts` (puro) y `chat-assistant.ts` (con base): la conversación por chat, sin depender del canal.
+  - `roles.ts` (puro): permisos por rol (`isAdminRole`, `isSuperRole`) y quién puede cambiar qué cuenta en Acceso. Úsalo en vez de comparar `role === 'ADMIN'`.
   - `__tests__`: pruebas con `node:test`.
 - `Frontend/NextJS_React/web/lib/pdf-generator.ts`: el PDF de la boleta (A4 y ticket). `lib/business-info.ts`: datos de la tienda, título y aviso de la boleta.
 - `Frontend/NextJS_React/web/lib/telegram.ts` y `app/api/telegram`: el bot de Telegram (solo traduce mensajes a `chat-assistant`).

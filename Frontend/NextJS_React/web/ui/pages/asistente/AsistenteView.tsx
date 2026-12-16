@@ -20,6 +20,7 @@ import type {
 import { receiptSummary } from '@backend/API/receipt-fields'
 import { presentationEditText, productEditText } from '@backend/API/catalog-report'
 import styles from './asistente.module.css'
+import { isAdminRole } from '@backend/API/roles'
 
 interface AsistenteViewProps {
   user: { fullName: string; role: string }
@@ -228,7 +229,7 @@ function catalogEdits(p: Proposal) {
 }
 
 export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps) {
-  const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
+  const isAdmin = isAdminRole(user.role)
   const [phase, setPhase] = useState<Phase>('idle')
   const [text, setText] = useState('')
   const [entries, setEntries] = useState<ChatEntry[]>([])

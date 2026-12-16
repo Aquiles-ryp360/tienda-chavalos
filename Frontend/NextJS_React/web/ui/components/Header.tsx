@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { signOut } from 'next-auth/react'
 import styles from './header.module.css'
 import { Button } from './Button'
+import { isAdminRole, isSuperRole } from '@backend/API/roles'
 
 interface HeaderProps {
   user: {
@@ -21,8 +22,8 @@ export function Header({ user }: HeaderProps) {
   const [mounted, setMounted] = useState(false)
   useEffect(() => { setMounted(true) }, [])
 
-  const isAdmin      = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
-  const isSuperAdmin = user.role === 'SUPERADMIN'
+  const isAdmin      = isAdminRole(user.role)
+  const isSuperAdmin = isSuperRole(user.role)
 
   const isActive = (path: string) => mounted && pathname === path ? styles.active : ''
 

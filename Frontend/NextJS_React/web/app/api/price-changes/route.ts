@@ -8,6 +8,7 @@ import {
 } from '@/lib/api-utils'
 import { CACHE_TAGS } from '@/lib/cache-tags'
 import * as priceChangesAPI from '@backend/API/price-changes'
+import { isAdminRole } from '@backend/API/roles'
 
 // ── Zod schema para POST /api/price-changes ────────────────────────────────
 const CreatePriceChangeSchema = z.object({
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
   try {
     const user = await requireAuth()
 
-    if (user.role !== 'ADMIN') {
+    if (!isAdminRole(user.role)) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
     }
 
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
   try {
     const user = await requireAuth()
 
-    if (user.role !== 'ADMIN') {
+    if (!isAdminRole(user.role)) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
     }
 

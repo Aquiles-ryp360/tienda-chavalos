@@ -12,6 +12,7 @@ import type { CatalogProduct as Product } from '@/ui/catalog/product-catalog.typ
 import { useBackgroundCatalogSync } from '@/ui/hooks/useBackgroundCatalogSync'
 import { useSmartProductSearch } from '@/ui/hooks/useSmartProductSearch'
 import styles from './productos.module.css'
+import { isAdminRole } from '@backend/API/roles'
 
 function normalizeProductName(value: string) {
   return value.trim().replace(/\s+/g, ' ')
@@ -46,7 +47,7 @@ interface FormErrors {
 }
 
 export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: ProductosViewProps) {
-  const canEdit = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
+  const canEdit = isAdminRole(user.role)
   const { notify } = useToast()
   const [search, setSearch] = useState('')
 

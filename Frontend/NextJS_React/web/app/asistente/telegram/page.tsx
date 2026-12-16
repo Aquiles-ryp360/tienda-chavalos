@@ -4,6 +4,7 @@ import { requireCajeroOrAdmin } from '@/lib/auth-session'
 import { getBot, getWebhookInfo, telegramToken } from '@/lib/telegram'
 import { TelegramView } from '@/ui/pages/asistente/TelegramView'
 import { listContacts, listPendingLinks } from '@backend/API/chat-assistant'
+import { isAdminRole, isSuperRole } from '@backend/API/roles'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,8 +15,8 @@ export default async function TelegramPage() {
   } catch {
     redirect('/login')
   }
-  const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
-  const isSuper = user.role === 'SUPERADMIN'
+  const isAdmin = isAdminRole(user.role)
+  const isSuper = isSuperRole(user.role)
   const [bot, webhook, contacts, users, pending] = await Promise.all([
     getBot(),
     isSuper ? getWebhookInfo() : Promise.resolve(null),
