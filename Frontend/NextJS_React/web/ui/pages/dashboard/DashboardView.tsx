@@ -1,10 +1,14 @@
 'use client'
 
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { getBusinessDayKey } from '@/lib/business-time'
 import { formatMoneyPEN } from '@/lib/format-money'
+import { firstName, greetingFor } from '@backend/API/home'
+import { unitName } from '@backend/API/catalog-report'
+import { roleLabel } from '@backend/API/roles'
 import styles from './dashboard.module.css'
 
 interface DashboardData {
@@ -18,7 +22,14 @@ interface DashboardData {
     name: string
     stock: number
     minStock: number
-    unit: string | any
+    unit: string
+  }>
+  recentSales: Array<{
+    id: string
+    saleNumber: string
+    createdAt: string
+    customerName: string | null
+    total: number
   }>
 }
 
@@ -30,6 +41,10 @@ interface DashboardViewProps {
   data: DashboardData
 }
 
+const timeLima = (iso: string) =>
+  new Intl.DateTimeFormat('es-PE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' }).format(new Date(iso))
+
+/** Inicio: lo vendido hoy, accesos rápidos, lo que hay que reponer y las últimas ventas */
 export function DashboardView({ user, data }: DashboardViewProps) {
   const router = useRouter()
 
@@ -139,122 +154,101 @@ export function DashboardView({ user, data }: DashboardViewProps) {
     printWindow.document.close()
   }
 
-  const handleNavigateToTodaySales = () => {
-    const today = getBusinessDayKey(new Date())
-    router.push(`/ventas?date=${today}`)
-  }
-
-  const handleNavigateToProducts = () => {
-    router.push('/productos')
-  }
+  const goTodaySales = () => router.push(`/ventas?date=${getBusinessDayKey(new Date())}`)
 
   return (
     <>
       <Header user={user} />
 
-      <div className={styles.container}>
-        <div className={styles.header}>
-          <div>
-            <h1 className={styles.title}>Dashboard</h1>
-            <p className={styles.subtitle}>Resumen general del sistema</p>
-          </div>
+      <main className={styles.container}>
+        <div className={styles.hello}>
+          <h1 className={styles.title}>{greetingFor(new Date())}, {firstName(user.fullName)}</h1>
+          <span className={styles.roleChip}>{roleLabel(user.role)}</span>
         </div>
 
-        <div className={styles.statsGrid}>
-          <button
-            className={`${styles.statCard} ${styles.clickable}`}
-            onClick={handleNavigateToProducts}
-            title="Ver todos los productos"
-          >
-            <div className={styles.statIcon}>📦</div>
-            <div className={styles.statValue}>{data.productsCount}</div>
-            <div className={styles.statLabel}>Productos Activos</div>
-            <div className={styles.statAction}>Ver productos →</div>
-          </button>
+        <button className={styles.todayCard} onClick={goTodaySales} disabled={data.todaySales === 0}>
+          <span className={styles.todayLabel}>Vendido hoy</span>
+          <span className={styles.todayAmount}>{formatMoneyPEN(data.todayRevenue)}</span>
+          <span className={styles.todayMeta}>
+            {data.todaySales === 1 ? '1 venta' : `${data.todaySales} ventas`}
+            {data.todaySales > 0 && <span className={styles.todayLink}>Ver ventas de hoy ›</span>}
+          </span>
+        </button>
 
-          <button
-            className={`${styles.statCard} ${
-              data.lowStockCount > 0 ? styles.clickable : ''
-            } ${data.lowStockCount > 0 ? styles.warning : ''}`}
-            onClick={data.lowStockCount > 0 ? handleGenerateLowStockPDF : undefined}
-            disabled={data.lowStockCount === 0}
-            title={
-              data.lowStockCount > 0
-                ? 'Generar PDF de stock bajo'
-                : 'No hay productos con stock bajo'
-            }
-          >
-            <div className={styles.statIcon}>⚠️</div>
-            <div className={styles.statValue}>{data.lowStockCount}</div>
-            <div className={styles.statLabel}>Stock Bajo</div>
+        <div className={styles.actions}>
+          <Link href="/caja" className={`${styles.action} ${styles.actionMain}`}>
+            <span className={styles.actionIcon} aria-hidden>🛒</span>
+            <span>Vender</span>
+          </Link>
+          <Link href="/entradas" className={styles.action}>
+            <span className={styles.actionIcon} aria-hidden>📥</span>
+            <span>Llegó mercadería</span>
+          </Link>
+          <Link href="/asistente" className={styles.action}>
+            <span className={styles.actionIcon} aria-hidden>🎤</span>
+            <span>Asistente</span>
+          </Link>
+        </div>
+
+        <section className={styles.section}>
+          <div className={styles.sectionHeader}>
+            <h2 className={styles.sectionTitle}>
+              Por reponer
+              {data.lowStockCount > 0 && <span className={styles.countBadge}>{data.lowStockCount}</span>}
+            </h2>
             {data.lowStockCount > 0 && (
-              <div className={styles.statAction}>Generar PDF →</div>
+              <button className={styles.linkBtn} onClick={handleGenerateLowStockPDF}>Imprimir lista</button>
             )}
-          </button>
-
-          <button
-            className={`${styles.statCard} ${
-              data.todaySales > 0 ? styles.clickable : ''
-            }`}
-            onClick={data.todaySales > 0 ? handleNavigateToTodaySales : undefined}
-            disabled={data.todaySales === 0}
-            title={
-              data.todaySales > 0
-                ? 'Ver ventas de hoy'
-                : 'No hay ventas hoy'
-            }
-          >
-            <div className={styles.statIcon}>🛒</div>
-            <div className={styles.statValue}>{data.todaySales}</div>
-            <div className={styles.statLabel}>Ventas Hoy</div>
-            {data.todaySales > 0 && (
-              <div className={styles.statAction}>Ver ventas →</div>
-            )}
-          </button>
-
-          <div className={styles.statCard}>
-            <div className={styles.statIcon}>💰</div>
-            <div className={styles.statValue}>{formatMoneyPEN(data.todayRevenue)}</div>
-            <div className={styles.statLabel}>Ingresos Hoy</div>
           </div>
-        </div>
-
-        {data.lowStockProducts.length > 0 && (
-          <div className={styles.alertsSection}>
-            <div className={styles.sectionHeader}>
-              <h2 className={styles.sectionTitle}>Alertas de Stock Bajo</h2>
-              <button
-                className={styles.btnSecondary}
-                onClick={handleGenerateLowStockPDF}
-              >
-                📄 Generar PDF
-              </button>
-            </div>
-
-            <div className={styles.alertsList}>
-              {data.lowStockProducts.slice(0, 5).map((product) => (
-                <div key={product.id} className={styles.alertCard}>
-                  <div className={styles.alertIcon}>⚠️</div>
-                  <div className={styles.alertContent}>
-                    <div className={styles.alertTitle}>
-                      {product.sku} - {product.name}
-                    </div>
-                    <div className={styles.alertText}>
-                      Stock: {product.stock} {product.unit} | Mínimo:{' '}
-                      {product.minStock} {product.unit}
-                    </div>
-                  </div>
+          {data.lowStockProducts.length === 0 ? (
+            <p className={styles.empty}>Todo con stock suficiente.</p>
+          ) : (
+            <div className={styles.list}>
+              {data.lowStockProducts.slice(0, 5).map((p) => (
+                <div key={p.id} className={styles.row}>
+                  <span className={`${styles.dot} ${p.stock <= 0 ? styles.dotOut : styles.dotLow}`} aria-hidden />
+                  <span className={styles.rowText}>
+                    <span className={styles.rowName}>{p.name}</span>
+                    <span className={styles.rowHint}>Mínimo {p.minStock} {unitName(p.unit, p.minStock)}</span>
+                  </span>
+                  <span className={`${styles.rowValue} ${p.stock <= 0 ? styles.valueOut : ''}`}>
+                    {p.stock <= 0 ? 'Agotado' : `Quedan ${p.stock} ${unitName(p.unit, p.stock)}`}
+                  </span>
                 </div>
               ))}
               {data.lowStockProducts.length > 5 && (
-                <div className={styles.alertMore}>
-                  +{data.lowStockProducts.length - 5} productos más
-                </div>
+                <Link href="/productos" className={styles.more}>Ver los {data.lowStockProducts.length} productos ›</Link>
               )}
             </div>
+          )}
+        </section>
+
+        <section className={styles.section}>
+          <div className={styles.sectionHeader}>
+            <h2 className={styles.sectionTitle}>Últimas ventas</h2>
+            <Link href="/ventas" className={styles.linkBtn}>Ver todas</Link>
           </div>
-        )}
-      </div>
+          {data.recentSales.length === 0 ? (
+            <p className={styles.empty}>Todavía no hay ventas.</p>
+          ) : (
+            <div className={styles.list}>
+              {data.recentSales.map((s) => (
+                <Link key={s.id} href="/ventas" className={styles.row}>
+                  <span className={styles.rowText}>
+                    <span className={styles.rowName}>{s.customerName || 'Cliente'}</span>
+                    <span className={styles.rowHint}>{s.saleNumber} · {timeLima(s.createdAt)}</span>
+                  </span>
+                  <span className={styles.rowValue}>{formatMoneyPEN(s.total)}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <p className={styles.footNote}>
+          <Link href="/productos">{data.productsCount} productos activos ›</Link>
+        </p>
+      </main>
 
       <BottomNav userRole={user.role} />
     </>

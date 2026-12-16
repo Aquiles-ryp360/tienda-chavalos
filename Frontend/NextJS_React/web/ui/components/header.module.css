@@ -34,7 +34,7 @@
   gap: var(--space-2);
   font-size: var(--font-xl);
   font-weight: var(--font-extrabold);
-  color: var(--primary);
+  color: var(--text);
   text-decoration: none;
   flex-shrink: 0;
   transition: var(--transition-fast);
