@@ -36,7 +36,7 @@
 }
 
 .btnAdd {
-  background: #2563eb;
+  background: var(--primary);
   color: #fff;
   border: none;
   border-radius: 8px;
@@ -47,7 +47,7 @@
   white-space: nowrap;
   transition: background 0.15s;
 }
-.btnAdd:hover { background: #1d4ed8; }
+.btnAdd:hover { background: var(--primary-hover); }
 
 /* ── Formulario nuevo usuario ── */
 .form {
@@ -61,7 +61,7 @@
 .formTitle {
   font-size: 1rem;
   font-weight: 700;
-  color: #1e40af;
+  color: var(--primary-hover);
   margin: 0 0 1rem;
 }
 
@@ -100,7 +100,7 @@
 
 .field input:focus,
 .field select:focus {
-  border-color: #2563eb;
+  border-color: var(--primary);
   background: #fff;
 }
 
@@ -137,7 +137,7 @@
   transition: border-color 0.15s;
 }
 
-.row:hover { border-color: #93c5fd; }
+.row:hover { border-color: var(--primary-light); }
 
 .rowInactive {
   opacity: 0.55;
@@ -230,8 +230,8 @@
 
 .btnAssign {
   background: none;
-  border: 1.5px dashed #93c5fd;
-  color: #2563eb;
+  border: 1.5px dashed var(--primary-light);
+  color: var(--primary);
   border-radius: 8px;
   padding: 0.3rem 0.7rem;
   font-size: 0.82rem;
@@ -239,7 +239,7 @@
   cursor: pointer;
   transition: background 0.15s;
 }
-.btnAssign:hover { background: #eff6ff; }
+.btnAssign:hover { background: var(--primary-bg); }
 
 /* Edición inline */
 .emailEdit {
@@ -251,7 +251,7 @@
 .emailEdit input {
   flex: 1;
   padding: 0.3rem 0.5rem;
-  border: 1.5px solid #2563eb;
+  border: 1.5px solid var(--primary);
   border-radius: 6px;
   font-size: 0.85rem;
   outline: none;

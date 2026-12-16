@@ -165,8 +165,8 @@
 
 .badge {
   display: inline-block;
-  background-color: #dbeafe;
-  color: #1e40af;
+  background-color: var(--primary-bg);
+  color: var(--primary-hover);
   padding: 0.25rem 0.5rem;
   border-radius: 0.25rem;
   font-size: 0.75rem;

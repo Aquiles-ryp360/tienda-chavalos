@@ -11,7 +11,7 @@
 
 /* ── Header ── */
 .header {
-  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #1e3a5f 100%);
+  background: linear-gradient(135deg, var(--ink) 0%, var(--ink-soft) 100%);
   padding: 1rem 1.5rem;
   display: flex;
   align-items: center;
@@ -290,7 +290,7 @@
 .resultWarn { background: rgba(245,158,11,.08);  border: 1px solid rgba(245,158,11,.25); color: #fcd34d; }
 
 .green { color: #86efac; }
-.blue  { color: #93c5fd; }
+.blue  { color: var(--primary-light); }
 
 .errorList {
   margin: 0.4rem 0 0;
