@@ -497,8 +497,8 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
       <div className={styles.container}>
         <div className={styles.headerSection}>
           <div className={styles.headerContent}>
-            <h1 className={styles.pageTitle}>Gestión de Productos</h1>
-            <p className={styles.pageSubtitle}>Administra el catálogo de productos de la ferretería</p>
+            <h1 className={styles.pageTitle}>Productos</h1>
+            <p className={styles.pageSubtitle}>Precios, stock y formas de venta de la tienda</p>
           </div>
           {canEdit && (
             <Button variant="primary" onClick={handleCreate} className={styles.newProductBtn}>

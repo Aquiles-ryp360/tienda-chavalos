@@ -202,7 +202,7 @@ export function VentasView({ user, initialSales = [] }: VentasViewProps) {
       <Header user={user} />
 
       <div className={styles.container}>
-        <h1 className={styles.title}>Historial de Ventas</h1>
+        <h1 className={styles.title}>Ventas y boletas</h1>
 
         {loading ? (
           <div className={styles.loading}>Cargando ventas...</div>
