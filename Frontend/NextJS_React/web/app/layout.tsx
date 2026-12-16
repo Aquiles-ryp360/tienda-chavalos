@@ -4,6 +4,7 @@ import '@/styles/globals.css'
 import { ToastProvider } from '@/ui/components/Toast/ToastContext'
 import { ToastContainer } from '@/ui/components/Toast/ToastContainer'
 import { IdleRedirectProvider } from '@/ui/components/IdleRedirectProvider'
+import { OfflineBanner } from '@/ui/components/OfflineBanner'
 
 // Letras de la app (se descargan al compilar y se sirven desde la misma web):
 // Atkinson para leer fácil, Barlow Condensed para títulos y precios (estilo Taller)
@@ -36,6 +37,7 @@ export default function RootLayout({
           <IdleRedirectProvider>
             {children}
             <ToastContainer />
+            <OfflineBanner />
           </IdleRedirectProvider>
         </ToastProvider>
       </body>

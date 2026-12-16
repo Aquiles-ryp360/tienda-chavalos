@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, FormEvent } from 'react'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { accessRowControls, assignableRoles, roleLabel, type Role } from '@backend/API/roles'
+import { LoadingPanel } from '@/ui/components/LoadState'
 import styles from './acceso.module.css'
 
 interface UsuarioAcceso {
@@ -155,7 +156,7 @@ export function AccesoView({ user }: Props) {
 
         {/* Tabla de usuarios */}
         {loading ? (
-          <p className={styles.loading}>Cargando...</p>
+          <LoadingPanel text="Cargando usuarios" compact />
         ) : (
           <div className={styles.tableWrap}>
             {usuarios.map(u => {

@@ -242,11 +242,11 @@ a.row:active { background: var(--bg); }
 
 .empty {
   padding: var(--space-4);
-  background: var(--card);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-lg);
+  background: var(--bg-alt);
+  border: none;
+  border-radius: 8px;
   color: var(--text-secondary);
-  font-size: var(--font-sm);
+  font-size: var(--font-base);
 }
 
 .footNote {

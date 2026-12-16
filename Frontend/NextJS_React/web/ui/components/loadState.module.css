@@ -1,0 +1,215 @@
+/* Estados de espera en estilo Taller: barras ámbar, bandas oscuras, filas grises */
+
+/* ── Barras de carga ── */
+.spinner {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.spinner span {
+  display: block;
+  width: 5px;
+  height: 100%;
+  border-radius: 2px;
+  background: #fbbf24;
+  animation: bars 0.9s ease-in-out infinite;
+  transform-origin: bottom;
+}
+
+.spinner span:nth-child(2) { animation-delay: 0.15s; background: #f59e0b; }
+.spinner span:nth-child(3) { animation-delay: 0.3s; background: var(--primary); }
+
+.spinner_sm { height: 14px; gap: 2px; }
+.spinner_sm span { width: 3px; }
+.spinner_md { height: 22px; }
+.spinner_lg { height: 34px; gap: 4px; }
+.spinner_lg span { width: 7px; }
+
+@keyframes bars {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+/* ── Panel de espera ── */
+.panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.panel.compact {
+  flex-direction: row;
+  padding: 20px 16px;
+  gap: 12px;
+}
+
+.panelText {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.compact .panelText { font-size: 1.0625rem; }
+
+/* ── Filas grises ── */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.skelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 72px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.skelRow:last-child { border-bottom: none; }
+
+.skelInfo {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bone,
+.boneDark {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg-alt) 25%, #e2ddd6 50%, var(--bg-alt) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.boneDark {
+  background: linear-gradient(90deg, #292524 25%, #3a3532 50%, #292524 75%);
+  background-size: 200% 100%;
+}
+
+.boneName { height: 16px; }
+.boneSub { height: 12px; width: 38%; }
+.bonePrice { height: 24px; width: 72px; flex-shrink: 0; }
+.boneTitle { height: 30px; width: 160px; }
+.boneSearch { height: 48px; width: 100%; border-radius: 10px; }
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ── Pantalla completa de carga ── */
+.page {
+  min-height: 100vh;
+  background: var(--bg);
+}
+
+.band {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 16px 18px;
+  background: var(--ink);
+}
+
+.bandTitle {
+  margin: 0;
+  color: #fafaf9;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 2.25rem;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+.pageBody {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px 12px 96px;
+}
+
+/* ── Vacío y error ── */
+.state {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 40px 24px;
+  background: var(--card);
+  border-radius: 10px;
+  border-top: 4px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.stateIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  background: var(--bg-alt);
+  color: var(--text-secondary);
+}
+
+.stateTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.5rem;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.stateText {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.stateActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.stateError { border-top-color: var(--danger); }
+.stateError .stateIcon { background: #fee2e2; color: var(--danger); }
+
+@media (min-width: 768px) {
+  .band { padding: 28px 24px 22px; }
+  .pageBody { padding: 24px 24px 48px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner span { animation: none; transform: scaleY(0.7); }
+  .bone, .boneDark { animation: none; }
+}

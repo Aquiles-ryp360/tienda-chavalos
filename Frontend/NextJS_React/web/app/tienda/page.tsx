@@ -3,6 +3,7 @@ import { formatMoneyPEN } from '@/lib/format-money'
 import { Suspense } from 'react'
 import { prisma } from '@/lib/prisma'
 import { inOrder, rankedProductIds } from '@backend/API/product-search'
+import { LoadingPanel } from '@/ui/components/LoadState'
 import styles from './tienda.module.css'
 import { SearchInput } from './SearchInput'
 
@@ -87,7 +88,7 @@ export default async function TiendaPage({
       </div>
 
       <Suspense
-        fallback={<div className={styles.forumLoading}>Cargando productos…</div>}
+        fallback={<LoadingPanel text="Cargando productos" compact />}
       >
         <ProductGrid q={q} />
       </Suspense>

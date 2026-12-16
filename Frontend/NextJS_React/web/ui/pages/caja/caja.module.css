@@ -236,14 +236,6 @@
   line-height: 1;
 }
 
-.noResults {
-  text-align: center;
-  padding: 24px 16px;
-  color: var(--text-muted);
-  font-size: 14px;
-  font-weight: 500;
-}
-
 @media (min-width: 1024px) {
   .productCard {
     padding: 10px 10px 10px 14px;
