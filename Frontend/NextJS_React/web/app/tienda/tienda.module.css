@@ -54,7 +54,7 @@
 }
 
 .logoTagline {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   line-height: 1;
 }
@@ -96,7 +96,7 @@
   color: var(--bg-alt);
   text-align: center;
   padding: 1rem;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
 }
 
 /* ===== CATALOG PAGE =============================================== */
@@ -186,7 +186,7 @@
 }
 
 .cardDesc {
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   line-height: 1.4;
   display: -webkit-box;
@@ -211,7 +211,7 @@
 }
 
 .cardUnit {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   background: var(--bg-alt);
   padding: 0.15rem 0.45rem;
@@ -219,7 +219,7 @@
 }
 
 .cardForumBadge {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   color: var(--info);
   margin-top: 0.1rem;
 }
@@ -352,7 +352,7 @@
 }
 
 .forumCount {
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   background: var(--bg-alt);
   padding: 0.1rem 0.45rem;
@@ -418,7 +418,7 @@
 .forumSubmit:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .forumError {
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--danger);
   padding: 0 1.25rem 0.5rem;
   background: var(--bg);
@@ -452,7 +452,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -464,7 +464,7 @@
 }
 
 .forumPostTime {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   margin-left: auto;
 }

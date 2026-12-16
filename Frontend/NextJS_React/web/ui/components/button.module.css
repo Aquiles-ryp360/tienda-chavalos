@@ -51,7 +51,7 @@
 }
 
 .secondary:hover:not(:disabled) {
-  background: #475569;
+  background: var(--text-secondary);
   box-shadow: var(--shadow-md);
 }
 
@@ -62,7 +62,7 @@
 }
 
 .danger:hover:not(:disabled) {
-  background: #dc2626;
+  background: #991b1b;
   box-shadow: var(--shadow-md);
 }
 

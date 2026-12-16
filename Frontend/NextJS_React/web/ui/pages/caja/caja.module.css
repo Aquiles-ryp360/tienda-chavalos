@@ -207,7 +207,7 @@
 }
 
 .productSku {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
 }
 
@@ -334,7 +334,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 0.8125rem;
   font-weight: var(--font-bold);
   border: 1.5px solid #ffffff;
 }
@@ -347,7 +347,7 @@
 }
 
 .floatingCartItems {
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: 700;
   opacity: 0.9;
 }
@@ -534,7 +534,7 @@
   flex-direction: column;
   padding: 0.5rem;
   height: auto;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--border);
   background: #ffffff;
 }
 
@@ -556,7 +556,7 @@
 .cartItemName {
   font-size: 0.88rem;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--text);
   line-height: 1.25;
   white-space: normal;
   word-wrap: break-word;
@@ -573,14 +573,14 @@
 .cartItemPresentation {
   font-weight: 500;
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: 0.8125rem;
   white-space: normal;
 }
 
 .badgeAdjusted {
   display: inline-flex;
   align-items: center;
-  font-size: 0.56rem;
+  font-size: 0.8125rem;
   padding: 0.08rem 0.25rem;
   background: #fef3c7;
   color: #92400e;
@@ -592,7 +592,7 @@
 .cartItemRemove {
   background: #ffffff;
   border: 1px solid #fecaca;
-  color: #dc2626;
+  color: var(--danger);
   width: 1.55rem;
   height: 1.55rem;
   min-width: 1.55rem;
@@ -602,7 +602,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1;
   transition: all 0.15s;
   flex-shrink: 0;
@@ -615,7 +615,7 @@
 
 .cartItemRemove:active {
   transform: scale(0.94);
-  background: #dc2626;
+  background: var(--danger);
   color: #ffffff;
 }
 
@@ -676,13 +676,13 @@
   min-height: 1.6rem;
   padding: 0.1rem;
   text-align: center;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border);
   border-radius: 0.35rem;
   font-weight: 700;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   background: #ffffff;
   font-variant-numeric: tabular-nums;
-  color: #0f172a;
+  color: var(--text);
 }
 
 .quantityInput:focus {
@@ -707,7 +707,7 @@
   right: 0.45rem;
   top: 50%;
   transform: translateY(-50%);
-  color: #475569;
+  color: var(--text-secondary);
   font-size: 0.55rem;
   pointer-events: none;
 }
@@ -716,11 +716,11 @@
   width: 100%;
   min-height: 1.6rem;
   padding: 0.15rem 1rem 0.15rem 0.35rem;
-  font-size: 0.66rem;
-  border: 1px solid #cbd5e1;
+  font-size: 0.8125rem;
+  border: 1px solid var(--border);
   border-radius: 0.35rem;
   background: #ffffff;
-  color: #0f172a;
+  color: var(--text);
   cursor: pointer;
   transition: all 0.2s;
   appearance: none;
@@ -745,7 +745,7 @@
   border: none;
   border-radius: 0.3rem;
   cursor: pointer;
-  font-size: 0.55rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   transition: all 0.15s;
   min-height: 1.25rem;
@@ -772,7 +772,7 @@
 
 .btnRemoveAdjust:active {
   transform: scale(0.97);
-  background: #dc2626;
+  background: var(--danger);
   color: #ffffff;
 }
 
@@ -786,14 +786,14 @@
 }
 
 .priceOriginal {
-  font-size: 0.55rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   text-decoration: line-through;
   line-height: 1;
 }
 
 .priceUnit {
-  font-size: 0.6rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   line-height: 1.1;
   white-space: nowrap;
@@ -802,7 +802,7 @@
 .priceSubtotal {
   font-size: 1rem;
   font-weight: 800;
-  color: #0f172a;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -870,7 +870,7 @@
 }
 
 .mobileTotalLabel {
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -914,18 +914,18 @@
   top: 0;
   z-index: 6;
   background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--border);
   padding: 0.625rem;
 }
 
 .btnBackToList {
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border);
   background: #ffffff;
-  color: #0f172a;
+  color: var(--text);
   border-radius: 0.45rem;
   min-height: 2rem;
   padding: 0.25rem 0.6rem;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   cursor: pointer;
 }
@@ -966,7 +966,7 @@
 }
 
 .totalLabel {
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -1020,7 +1020,7 @@
 
 .formLabel {
   font-weight: 700;
-  font-size: 12px;
+  font-size: 0.8125rem;
   color: var(--text);
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -1045,7 +1045,7 @@
 
 .labelOptionalCaja {
   font-weight: 400;
-  font-size: 11px;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   text-transform: none;
   letter-spacing: 0;
@@ -1064,7 +1064,7 @@
   padding: 7px 4px;
   border-radius: 7px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 0.8125rem;
   font-weight: 600;
   transition: all 0.15s;
   min-height: 36px;
@@ -1125,7 +1125,7 @@
 .paymentLabel {
   color: var(--text-secondary);
   font-weight: 600;
-  font-size: 12px;
+  font-size: 0.8125rem;
 }
 
 .paymentValue {
@@ -1136,7 +1136,7 @@
 
 .paymentNote {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 0.8125rem;
 }
 
 .paymentActions {
@@ -1795,7 +1795,7 @@
 }
 
 .discountLabel {
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--danger);
   display: flex;
@@ -1804,7 +1804,7 @@
 }
 
 .discountDetail {
-  font-size: 11px;
+  font-size: 0.8125rem;
   font-weight: 500;
   color: var(--text-secondary);
 }
@@ -1828,7 +1828,7 @@
   border: 1.5px dashed var(--primary);
   border-radius: var(--radius);
   color: var(--primary);
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
   transition: var(--transition);
@@ -1850,7 +1850,7 @@
 }
 
 .globalDiscountNote {
-  font-size: 11px;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   font-style: italic;
   overflow: hidden;
@@ -1871,7 +1871,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
   transition: var(--transition);
@@ -1889,7 +1889,7 @@
   border: 1px solid var(--danger);
   border-radius: var(--radius);
   color: var(--danger);
-  font-size: 11px;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
   transition: var(--transition);

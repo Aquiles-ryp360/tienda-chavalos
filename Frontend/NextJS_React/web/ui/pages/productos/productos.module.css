@@ -263,7 +263,7 @@
   left: var(--space-4);
   background: linear-gradient(135deg, #ecfdf5, #d1fae5);
   border: 1px solid #34d399;
-  border-left: 5px solid #10b981;
+  border-left: 5px solid var(--success);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   display: flex;
@@ -299,7 +299,7 @@
   height: 1.6rem;
   min-width: 1.6rem;
   border-radius: 999px;
-  background: #10b981;
+  background: var(--success);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -1233,7 +1233,7 @@
   color: var(--primary);
   border-radius: 8px;
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: 0.8125rem;
   font-weight: var(--font-semibold);
   cursor: pointer;
   transition: var(--transition);
@@ -1250,7 +1250,7 @@
 
 .suggestHint {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: 0.8125rem;
   opacity: 0.8;
 }
 
@@ -1264,7 +1264,7 @@
 
 .suggestTitle {
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: 0.8125rem;
   opacity: 0.85;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -1298,7 +1298,7 @@
 
 .suggestMeta {
   display: block;
-  font-size: 12px;
+  font-size: 0.8125rem;
   opacity: 0.75;
   margin-top: 2px;
 }

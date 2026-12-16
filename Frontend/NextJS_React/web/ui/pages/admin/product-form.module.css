@@ -169,7 +169,7 @@
   color: var(--primary-hover);
   padding: 0.25rem 0.5rem;
   border-radius: 0.25rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 
@@ -243,7 +243,7 @@
 }
 
 .decrease {
-  color: #dc2626;
+  color: var(--danger);
   font-weight: 600;
 }
 
@@ -283,7 +283,7 @@ small {
 
 .suggestHint {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: 0.8125rem;
   opacity: 0.8;
 }
 
@@ -297,7 +297,7 @@ small {
 
 .suggestTitle {
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: 0.8125rem;
   opacity: 0.85;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -348,7 +348,7 @@ small {
 
 .suggestMeta {
   display: block;
-  font-size: 12px;
+  font-size: 0.8125rem;
   opacity: 0.75;
   margin-top: 2px;
 }
