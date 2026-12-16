@@ -19,6 +19,7 @@ import {
   isYes,
   loadProposal,
   pruneTalk,
+  rememberDropped,
   rememberReply,
   rememberUserText,
   replyFor,
@@ -184,7 +185,7 @@ export interface SaveHooks {
 
 /** Guarda el borrador si queda algo pendiente o una charla reciente; si no, lo borra */
 async function persist(contactId: string, state: ChatState, isAdmin: boolean, existed: boolean) {
-  if (evaluate(state, isAdmin).hasContent || state.history.length) await saveDraft(contactId, state)
+  if (evaluate(state, isAdmin).hasContent || state.history.length || state.dropped) await saveDraft(contactId, state)
   else if (existed) await clearDraft(contactId)
 }
 
@@ -246,6 +247,7 @@ async function doSave(contact: ContactWithUser, draft: Draft, hooks: SaveHooks):
     // Lo guardado se suelta, pero la charla sigue (para preguntas como "¿y cuánto quedó?")
     const s = draft.state
     dropProposal(s)
+    if (result.body.movements?.length) s.dropped = undefined
     rememberReply(s, text)
     await saveDraft(contact.id, s).catch(() => undefined)
     return withReceipts(contact, { text }, toSend)
@@ -284,6 +286,7 @@ export async function handleText(
   pruneTalk(s)
 
   if (s.proposal && isNo(clean)) {
+    rememberDropped(s, isAdmin)
     dropProposal(s)
     rememberUserText(s, clean)
     rememberReply(s, CANCELLED_TEXT)
@@ -372,6 +375,7 @@ export async function handleButton(contact: ContactWithUser, data: string, hooks
   const draft = await loadDraft(contact.id)
   if (data === 'x') {
     pruneTalk(draft.state)
+    rememberDropped(draft.state, isAdmin)
     dropProposal(draft.state)
     rememberReply(draft.state, CANCELLED_TEXT)
     await persist(contact.id, draft.state, isAdmin, Boolean(draft.updatedAt))
@@ -383,6 +387,20 @@ export async function handleButton(contact: ContactWithUser, data: string, hooks
   const reply = replyFor(draft.state, isAdmin)
   await saveDraft(contact.id, draft.state)
   return reply
+}
+
+/**
+ * Anota cuál es ahora el mensaje del bot con botones (null si el último no
+ * tiene) y devuelve el anterior, para quitarle los botones viejos.
+ */
+export async function swapButtonsMessage(contactId: string, next: number | null): Promise<number | null> {
+  const draft = await loadDraft(contactId)
+  const old = draft.state.buttonsMsg ?? null
+  if (old === next) return null
+  if (next === null) delete draft.state.buttonsMsg
+  else draft.state.buttonsMsg = next
+  if (draft.updatedAt || next !== null) await saveDraft(contactId, draft.state)
+  return old
 }
 
 export async function cancelDraft(contactId: string) {

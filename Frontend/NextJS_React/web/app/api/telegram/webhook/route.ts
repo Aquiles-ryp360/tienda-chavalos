@@ -126,7 +126,7 @@ async function handleMessage(msg: TgMessage) {
       const filename = `audio.${ext === 'oga' ? 'ogg' : ext}`
       return chat.handleAudio(contact, blob, filename, { onSaved })
     })
-    await sendReply(chatId, reply)
+    await answer(chatId, contact.id, reply)
     return
   }
 
@@ -135,7 +135,21 @@ async function handleMessage(msg: TgMessage) {
     return
   }
   const reply = await whileTyping(chatId, () => chat.handleText(contact, text, { onSaved }))
-  await sendReply(chatId, reply)
+  await answer(chatId, contact.id, reply)
+}
+
+/**
+ * Manda la respuesta del asistente y quita los botones del mensaje anterior
+ * que todavía los tenía, para que solo se pueda tocar lo último.
+ */
+async function answer(chatId: number, contactId: string, reply: Awaited<ReturnType<typeof chat.handleText>>) {
+  const id = await sendReply(chatId, reply)
+  const old = await chat.swapButtonsMessage(contactId, id).catch(() => null)
+  if (old && old !== id) {
+    await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: old, reply_markup: { inline_keyboard: [] } }).catch(
+      () => undefined
+    )
+  }
 }
 
 async function handleCallback(cb: TgCallback) {
@@ -153,7 +167,7 @@ async function handleCallback(cb: TgCallback) {
   if (!contact) return
   const data = cb.data
   const reply = await whileTyping(chatId, () => chat.handleButton(contact, data, { onSaved }))
-  await sendReply(chatId, reply)
+  await answer(chatId, contact.id, reply)
 }
 
 export async function POST(request: NextRequest) {

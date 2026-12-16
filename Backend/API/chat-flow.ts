@@ -10,7 +10,7 @@ import type {
 } from './assistant'
 import { priceTarget } from './assistant'
 import type { ConfirmInput } from './assistant-save'
-import { presentationEditText, productEditText } from './catalog-report'
+import { presentationEditText, productEditText, unitName } from './catalog-report'
 import { receiptSummary, type ReceiptFormat } from './receipt-fields'
 
 /**
@@ -55,6 +55,8 @@ export type Awaiting =
   /** Precio y/o stock de un producto nuevo, en una sola pregunta */
   | { kind: 'newinfo'; key: string }
   | { kind: 'reason'; key: string }
+  /** Cuántos hay de verdad de un producto cuyo stock no alcanzó */
+  | { kind: 'count'; key: string }
   | null
 
 export interface ChatState {
@@ -75,6 +77,14 @@ export interface ChatState {
   awaiting: Awaiting
   /** Última vez que se habló (ms): la charla se olvida a los 15 minutos */
   talkAt?: number
+  /** Ventas que se registran aunque el stock no alcance ("Vender igual"), por línea */
+  force?: Record<string, true>
+  /** Línea cuyo stock se va a contar ("Contar el stock") */
+  countAsk?: string | null
+  /** Lo último que quedó sin guardar (se canceló), para retomarlo ("ahora sí haz la venta") */
+  dropped?: { at: number; text: string }
+  /** Mensaje del bot que todavía tiene botones (Telegram), para quitárselos si llega otro */
+  buttonsMsg?: number
 }
 
 /** La charla (preguntas y respuestas) se recuerda 15 minutos */
@@ -404,8 +414,31 @@ export interface Evaluation {
 
 const CANCEL: ChatButton = { label: '❌ Cancelar', data: 'x' }
 
+/**
+ * Stock de partida de cada producto contado en este mensaje: lo que había
+ * antes de sus ventas y llegadas. Si dijo lo que QUEDA ("vendí 10, quedan
+ * 14"), se le suma lo vendido (24).
+ */
+function countedStart(s: ChatState, p: Proposal): Map<string, number> {
+  const net = new Map<string, number>()
+  for (const m of p.movements) {
+    for (const it of m.items) {
+      if (!isReady(it)) continue
+      const e = effective(s, it)
+      const base = e.qty * e.factor
+      net.set(it.product!.id, (net.get(it.product!.id) ?? 0) + (m.type === 'ENTRADA' ? base : -base))
+    }
+  }
+  const start = new Map<string, number>()
+  for (const c of p.counts) {
+    const counted = c.qty * presentationOf(c.product, c.presentationId).factor
+    start.set(c.product.id, Math.max(0, round3(c.after ? counted - (net.get(c.product.id) ?? 0) : counted)))
+  }
+  return start
+}
+
 function stockAfter(s: ChatState, p: Proposal) {
-  const running = new Map<string, number>()
+  const running = countedStart(s, p)
   const after = new Map<string, number>()
   const ordered = [...p.movements].sort((x, y) => TYPE_ORDER[x.type] - TYPE_ORDER[y.type])
   for (const m of ordered) {
@@ -470,7 +503,7 @@ function movementSummaries(s: ChatState, p: Proposal): MovementSummary[] {
               ? [`${np.name} (nuevo)`, qty, '', fmtQty(it.qty)]
               : [`${np.name} (nuevo)`, qty, '']
         items.push({
-          line: `• ${fmtQty(it.qty)} ${np.unit.toLowerCase()} de ${np.name} (producto nuevo${price !== null ? `, se vende a ${money(price)}` : ''})`,
+          line: `• ${fmtQty(it.qty)} ${unitName(np.unit, it.qty)} de ${np.name} (producto nuevo${price !== null ? `, se vende a ${money(price)}` : ''})`,
           cells,
         })
       } else if (it.product) {
@@ -478,7 +511,7 @@ function movementSummaries(s: ChatState, p: Proposal): MovementSummary[] {
         const qty = `${fmtQty(e.qty)} ${unitShort(e.unitName)}`
         const st = after.get(it.key)
         const left = st !== undefined ? fmtQty(round3(st)) : ''
-        let line = `• ${fmtQty(e.qty)} ${e.unitName.toLowerCase()} de ${it.product.name}`
+        let line = `• ${fmtQty(e.qty)} ${unitName(e.unitName, e.qty)} de ${it.product.name}`
         let cells: string[]
         if (m.type === 'ENTRADA') {
           if (e.unitCost !== null) line += ` · costo ${money(e.unitCost)} c/u`
@@ -492,6 +525,7 @@ function movementSummaries(s: ChatState, p: Proposal): MovementSummary[] {
           cells = [it.product.name, qty, left]
         }
         if (st !== undefined) line += ` (quedan ${left})`
+        if (s.force?.[it.key]) line += ' · se vende aunque el stock no alcance'
         items.push({ line, cells })
       }
     }
@@ -528,10 +562,18 @@ function otherSummaryLines(s: ChatState, p: Proposal): string[] {
     } else L.push(`💲 Cambio de precio de “${cut(c.said, 40)}” (falta elegir cuál)`)
   }
   for (const r of p.newPresentations)
-    L.push(`📦 Nueva forma de venta de ${r.product.name}: ${r.name}, trae ${fmtQty(r.factor)} ${r.product.unit.toLowerCase()}${r.price !== null ? `, a ${money(r.price)}` : ''}`)
+    L.push(`📦 Nueva forma de venta de ${r.product.name}: ${r.name}, trae ${fmtQty(r.factor)} ${unitName(r.product.unit, r.factor)}${r.price !== null ? `, a ${money(r.price)}` : ''}`)
+  const start = countedStart(s, p)
+  const moved = new Set(entries(p).filter((e) => isReady(e.it)).map((e) => e.it.product!.id))
   for (const c of p.counts) {
     const pres = presentationOf(c.product, c.presentationId)
-    L.push(`🔢 Conteo de ${c.product.name}: hay ${fmtQty(c.qty)} ${pres.name.toLowerCase()} (antes ${fmtQty(c.product.stock)})`)
+    const qty = `${fmtQty(c.qty)} ${unitName(pres.name, c.qty)}`
+    const was = `el sistema decía ${fmtQty(c.product.stock)}`
+    if (!moved.has(c.product.id)) L.push(`🔢 Conteo de ${c.product.name}: hay ${qty} (${was})`)
+    else if (c.after) {
+      const had = start.get(c.product.id) ?? 0
+      L.push(`🔢 Conteo de ${c.product.name}: quedan ${qty} después de lo de arriba, o sea había ${fmtQty(had)} (${was})`)
+    } else L.push(`🔢 Conteo de ${c.product.name}: había ${qty} antes de lo de arriba (${was})`)
   }
   for (const n of p.newProducts) {
     const price = newProductPrice(s, n)
@@ -588,8 +630,7 @@ export function summaryRich(s: ChatState, p: Proposal): string {
 }
 
 function stockText(prod: CatalogProduct) {
-  const units: Record<string, string> = { UNIDAD: 'unidades', KILO: 'kilos', METRO: 'metros', LITRO: 'litros' }
-  const unit = units[prod.unit] ?? prod.unit.toLowerCase()
+  const unit = unitName(prod.unit, prod.stock)
   const big = prod.presentations.find((x) => x.factor > 1)
   const inBig = big && prod.stock > 0 ? ` (${fmtQty(Math.floor((prod.stock / big.factor) * 10) / 10)} ${big.name.toLowerCase()} de ${fmtQty(big.factor)})` : ''
   return `hay ${fmtQty(prod.stock)} ${unit}${inBig}`
@@ -841,11 +882,24 @@ export function evaluate(s: ChatState, isAdmin: boolean): Evaluation {
   }
   // 6. Stock que no alcanza
   const after = stockAfter(s, p)
-  const short = all.find((e) => e.m.type !== 'ENTRADA' && isReady(e.it) && (after.get(e.it.key) ?? 0) < -1e-9)
+  const short = all.find((e) => e.m.type !== 'ENTRADA' && isReady(e.it) && !s.force?.[e.it.key] && (after.get(e.it.key) ?? 0) < -1e-9)
   if (short) {
+    const prod = short.it.product!
+    const key = short.it.key
+    if (isAdmin && s.countAsk === key) {
+      return ask(`¿Cuántos hay de ${prod.name} ahora, antes de esta ${short.m.type === 'VENTA' ? 'venta' : 'salida'}? Escribe solo el número (en ${unitName(prod.unit, 2)}).`, [], {
+        kind: 'count',
+        key,
+      })
+    }
+    const had = countedStart(s, p).get(prod.id) ?? prod.stock
+    const lack = `No alcanza el stock de ${prod.name}: hay ${fmtQty(had)} ${unitName(prod.unit, had)}.`
+    if (!isAdmin) return ask(`${lack} Corrige la cantidad, o pídele a un administrador que cuente el stock.`, [])
+    const row: ChatButton[] = [{ label: '🔢 Contar el stock', data: `h:${key}` }]
+    if (short.m.type === 'VENTA') row.push({ label: 'Vender igual', data: `v:${key}` })
     return ask(
-      `No alcanza el stock de ${short.it.product!.name}: hay ${fmtQty(short.it.product!.stock)} ${short.it.product!.unit.toLowerCase()}. Corrige la cantidad, o dime primero lo que llegó.`,
-      []
+      `${lack} Si hay más, cuéntalo${short.m.type === 'VENTA' ? ', o véndelo igual y el stock queda en negativo hasta que lo cuentes' : ''}.`,
+      [row]
     )
   }
   // 7. Quitar un producto que se usa en el mismo mensaje
@@ -986,6 +1040,12 @@ export function historyForAi(s: ChatState, now = Date.now()): ChatTurn[] {
   pruneTalk(s, now)
   const h = s.history.slice(-TALK_TURNS)
   if (s.proposal) h.push({ role: 'assistant', content: describeState(s) })
+  else if (s.dropped && now - s.dropped.at <= TALK_MINUTES * 60_000) {
+    h.push({
+      role: 'assistant',
+      content: `Esto quedó sin guardar porque se canceló:\n${s.dropped.text.slice(0, 1200)}\nSi ahora pide hacerlo ("ahora sí", "haz la venta"), vuelve a armarlo igual, con lo que se dijo después.`,
+    })
+  } else s.dropped = undefined
   return h
 }
 
@@ -1017,6 +1077,13 @@ export function dropProposal(s: ChatState) {
   s.newOk = {}
   s.newStock = {}
   s.reason = {}
+  s.force = {}
+  s.countAsk = null
+}
+
+/** Antes de cancelar: recordar lo que quedó sin guardar, por si dice "ahora sí" */
+export function rememberDropped(s: ChatState, isAdmin: boolean, now = Date.now()) {
+  if (s.proposal && evaluate(s, isAdmin).hasContent) s.dropped = { at: now, text: summaryText(s, s.proposal) }
 }
 
 /**
@@ -1062,6 +1129,17 @@ export function answerAwaiting(s: ChatState, text: string): boolean {
   }
   const n = parseNumberAnswer(text)
   if (n === null) return false
+  if (a.kind === 'count') {
+    const product = entries(p).find((e) => e.it.key === a.key)?.it.product
+    if (!product) return false
+    const base = basePresentation(product)
+    p.counts = [
+      ...p.counts.filter((c) => c.product.id !== product.id),
+      { key: `ck-${a.key}`, product, presentationId: base?.id ?? null, qty: round3(n), after: false },
+    ]
+    s.countAsk = null
+    return true
+  }
   if (a.kind === 'pack') {
     const it = entries(p).find((e) => e.it.key === a.key)?.it
     if (!it || !it.product) return false
@@ -1130,6 +1208,17 @@ export function applyButton(s: ChatState, data: string): boolean {
       s.packSkip[packKey(it)] = true
       return true
     }
+    case 'h': {
+      if (!findItem()?.product) return false
+      s.countAsk = key
+      return true
+    }
+    case 'v': {
+      const m = p.movements.find((x) => x.items.some((y) => y.key === key))
+      if (!findItem()?.product || m?.type !== 'VENTA') return false
+      ;(s.force ??= {})[key] = true
+      return true
+    }
     case 'n': {
       const it = findItem()
       const m = p.movements.find((x) => x.items.some((y) => y.key === key))
@@ -1159,6 +1248,7 @@ export function applyButton(s: ChatState, data: string): boolean {
 
 export function buildPayload(s: ChatState): ConfirmInput {
   const p = s.proposal!
+  const start = countedStart(s, p)
   const item = (it: ProposalItem, type: ProposalMovement['type']) => {
     if (isNew(it)) {
       return {
@@ -1192,6 +1282,7 @@ export function buildPayload(s: ChatState): ConfirmInput {
         supplierName: m.type === 'ENTRADA' ? m.supplierName : null,
         reason: m.type === 'SALIDA' ? m.reason : null,
         receipt: m.type === 'VENTA' && m.receipt ? { ...m.receipt } : null,
+        forceStock: m.type === 'VENTA' && m.items.some((it) => s.force?.[it.key]),
       }))
       .filter((m) => m.items.length > 0),
     priceChanges: p.priceChanges
@@ -1204,7 +1295,12 @@ export function buildPayload(s: ChatState): ConfirmInput {
       factor: r.factor,
       price: r.price,
     })),
-    counts: p.counts.map((c) => ({ productId: c.product.id, presentationId: c.presentationId, qty: c.qty })),
+    // Todo conteo se manda como lo que había antes de las ventas y llegadas (se guarda primero)
+    counts: p.counts.map((c) =>
+      c.after
+        ? { productId: c.product.id, presentationId: basePresentation(c.product)?.id ?? null, qty: start.get(c.product.id) ?? 0 }
+        : { productId: c.product.id, presentationId: c.presentationId, qty: c.qty }
+    ),
     newProducts: p.newProducts.map((n) => ({
       name: n.name.trim(),
       unit: n.unit,

@@ -18,6 +18,24 @@ export interface ReportTable {
 
 const DAY_MS = 86_400_000
 
+/** Plurales que no siguen la regla (sin tilde al agregar "es") */
+const PLURAL: Record<string, string> = { galón: 'galones', galon: 'galones' }
+
+/**
+ * Nombre de una unidad o forma de venta, en plural si la cantidad no es 1:
+ * ("UNIDAD", 10) → "unidades", ("KILO", 1) → "kilo", ("Caja", 2) → "cajas".
+ * Sin cantidad, en singular ("por kilo").
+ */
+export function unitName(unit: string, qty = 1): string {
+  const one = unit.trim().toLowerCase()
+  if (Math.abs(qty - 1) < 1e-9 || !one) return one
+  const words = one.split(' ')
+  const w = words[0]
+  words[0] = PLURAL[w] ?? (/[aeiouáéó]$/.test(w) ? `${w}s` : /[sx]$/.test(w) ? w : `${w}es`)
+  return words.join(' ')
+}
+
+
 const n2 = (v: number) => v.toFixed(2)
 const qty = (v: number) => (Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000))
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -79,7 +97,7 @@ export function salesReport(
   const rows = [...byProduct.entries()]
     .sort((a, b) => b[1].total - a[1].total)
     .slice(0, 10)
-    .map(([name, v]) => [name, `${qty(Math.round(v.qty * 1000) / 1000)} ${v.unit.toLowerCase()}`, n2(v.total)])
+    .map(([name, v]) => [name, `${qty(Math.round(v.qty * 1000) / 1000)} ${unitName(v.unit, v.qty)}`, n2(v.total)])
   return {
     title: `Ventas de ${label}`,
     columns: ['Producto', 'Cant.', 'S/'],
@@ -96,8 +114,8 @@ export function costReport(
   return {
     title: `Últimas compras de ${product.name}`,
     columns: ['Fecha', 'Proveedor', 'Cant.', 'Costo c/u'],
-    rows: rows.map((r) => [day(r.createdAt), cut(r.supplier ?? '-', 20), `${qty(r.qty)} ${r.unit.toLowerCase()}`, n2(r.unitCost)]),
-    footer: [`Se vende a S/ ${n2(product.basePrice)} por ${product.unit.toLowerCase()}.`],
+    rows: rows.map((r) => [day(r.createdAt), cut(r.supplier ?? '-', 20), `${qty(r.qty)} ${unitName(r.unit, r.qty)}`, n2(r.unitCost)]),
+    footer: [`Se vende a S/ ${n2(product.basePrice)} por ${unitName(product.unit)}.`],
     empty: `No encontré compras de ${product.name} con costo anotado.`,
   }
 }
@@ -111,7 +129,7 @@ export function lowStockReport(catalog: CatalogProduct[]): ReportTable {
   return {
     title: 'Se está acabando',
     columns: ['Producto', 'Hay', 'Mínimo'],
-    rows: low.map((p) => [p.name, `${qty(p.stock)} ${p.unit.toLowerCase()}`, qty(p.minStock ?? 0)]),
+    rows: low.map((p) => [p.name, `${qty(p.stock)} ${unitName(p.unit, p.stock)}`, qty(p.minStock ?? 0)]),
     footer: [],
     empty: 'Ningún producto está por debajo de su stock mínimo.',
   }
@@ -146,7 +164,7 @@ export function categoryReport(catalog: CatalogProduct[], category: string | nul
   return {
     title: `Categoría ${category}`,
     columns: ['Producto', 'Precio', 'Hay'],
-    rows: list.slice(0, 30).map((p) => [p.name, `${n2(p.basePrice)} / ${p.unit.toLowerCase()}`, qty(p.stock)]),
+    rows: list.slice(0, 30).map((p) => [p.name, `${n2(p.basePrice)} / ${unitName(p.unit)}`, qty(p.stock)]),
     footer: list.length > 30 ? [`Y ${list.length - 30} más.`] : [],
     empty: `No hay productos en la categoría ${category}.`,
   }
@@ -154,16 +172,14 @@ export function categoryReport(catalog: CatalogProduct[], category: string | nul
 
 // ── Cambios de catálogo en una línea (resumen del bot y de la web) ─────────
 
-const UNIT_WORD: Record<string, string> = { UNIDAD: 'unidad', KILO: 'kilo', METRO: 'metro', LITRO: 'litro' }
-const unitWord = (u: string) => UNIT_WORD[u] ?? u.toLowerCase()
 
 /** "nombre → X, unidad kilo → metro (1 kilo = 2 metros), categoría Y" */
 export function productEditText(e: ProposalProductEdit): string {
   const parts: string[] = []
   if (e.name) parts.push(`nombre → ${e.name}`)
   if (e.unit) {
-    const eq = e.unitFactor !== 1 ? ` (1 ${unitWord(e.product.unit)} = ${qty(e.unitFactor)} ${unitWord(e.unit)}, hay ${qty(Math.round(e.product.stock * e.unitFactor * 1000) / 1000)})` : ''
-    parts.push(`unidad ${unitWord(e.product.unit)} → ${unitWord(e.unit)}${eq}`)
+    const eq = e.unitFactor !== 1 ? ` (1 ${unitName(e.product.unit)} = ${qty(e.unitFactor)} ${unitName(e.unit, e.unitFactor)}, hay ${qty(Math.round(e.product.stock * e.unitFactor * 1000) / 1000)})` : ''
+    parts.push(`unidad ${unitName(e.product.unit)} → ${unitName(e.unit)}${eq}`)
   }
   if (e.description !== null) parts.push(e.description ? `comentario “${cut(e.description, 80)}”` : 'sin comentario')
   if (e.minStock !== null) parts.push(`stock mínimo ${qty(e.minStock)}`)
@@ -174,7 +190,7 @@ export function productEditText(e: ProposalProductEdit): string {
 export function presentationEditText(e: ProposalPresentationEdit): string {
   if (e.remove) return 'quitar esta forma de venta'
   const parts: string[] = []
-  if (e.factor !== null) parts.push(`trae ${qty(e.factor)} ${unitWord(e.product.unit)} (antes ${qty(e.presentation.factor)})`)
+  if (e.factor !== null) parts.push(`trae ${qty(e.factor)} ${unitName(e.product.unit, e.factor)} (antes ${qty(e.presentation.factor)})`)
   if (e.makeDefault) parts.push('que sea la de siempre')
   return parts.join(', ')
 }

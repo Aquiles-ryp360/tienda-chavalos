@@ -338,6 +338,8 @@ interface AiCount {
   producto: number | null
   presentacion: number | null
   cantidad: number
+  /** true = lo que QUEDA después de la venta o llegada del mismo mensaje ("vendí 10, quedan 14") */
+  despues: boolean
 }
 
 interface AiNewProduct {
@@ -575,7 +577,13 @@ export function parseAiResult(raw: unknown): AiResult | null {
   const conteos: AiCount[] = []
   for (const c of arr(raw.conteos, 30)) {
     if (!isObj(c) || !isNum(c.cantidad)) continue
-    conteos.push({ dicho: strOr(c.dicho) ?? '', producto: intOr(c.producto), presentacion: intOr(c.presentacion), cantidad: c.cantidad })
+    conteos.push({
+      dicho: strOr(c.dicho) ?? '',
+      producto: intOr(c.producto),
+      presentacion: intOr(c.presentacion),
+      cantidad: c.cantidad,
+      despues: c.despues === true,
+    })
   }
 
   const productosNuevos: AiNewProduct[] = []
@@ -707,7 +715,7 @@ Reglas:
 3. Antes de decir que un producto es nuevo, busca el mismo dicho de otra forma (plural, 2 pulgadas = 2", marca mal dictada como "trooper" = "truper"; mira las PISTAS DEL BUSCADOR). Solo si no hay nada parecido, en VENTA o ENTRADA: "producto" null, "candidatos" vacío, "nuevoNombre" corto con su medida y "nuevaUnidad" = la unidad base más pequeña. Si no, ambos null.
 4. "empaque": si dijo un empaque que el producto no tiene ("una caja de clavos" y el clavo se vende por kilo), elige el producto, presentación *, "cantidad" = cuántos empaques, "empaque" = la palabra, y pregunta cuánto trae cada uno. Si existe como presentación, null.
 5. ENTRADA: "costoUnitario" = lo que costó cada unidad de lo que dijo (si dio el total de varias, divídelo); si no lo dice, null. VENTA: "precioUnitario" (cada una) o "precioTotal" (todo junto) solo si dijo a cuánto vendió; si no, ambos null.
-6. "conteos": SOLO si afirma cuánto HAY en total porque lo contó ("conté 30 cintas", "quedan 2 rollos"). Contar no es entrada ni venta. Preguntar o aclarar cantidades NO es un conteo.
+6. "conteos": SOLO si afirma cuánto HAY en total porque lo contó ("conté 30 cintas", "quedan 2 rollos"). Contar no es entrada ni venta. Preguntar o aclarar cantidades NO es un conteo. Si en el mismo mensaje (o en lo pendiente) hay una venta o llegada del mismo producto: "despues" false si dice cuánto había ("vendí 10, tengo 24" = había 24 antes de vender) y true solo si dice lo que queda después ("vendí 10, quedan 14").
 7. "consultas": si pregunta precios o qué hay ("¿a cuánto está el clavo?"), las palabras de lo que busca ("clavo").
 7b. "informe" (intencion PREGUNTA): MOVIMIENTOS ("¿qué movimientos tuvo el cemento?", con "producto"), VENTAS ("¿cuánto vendimos hoy?", "periodo" HOY, AYER, SEMANA o MES), COSTO ("¿a cuánto compramos el alambre?", con "producto"), POR_ACABARSE ("¿qué se está acabando?"), OBSERVACIONES ("¿qué observaciones hay?"), CATEGORIA ("¿qué hay en gasfitería?", con "categoria"). Si no, null.
 8. "observaciones" (solo en ACCION): frases cortas sobre unidades, precios o cantidades dudosas. Si todo está claro, vacío.
@@ -737,7 +745,7 @@ const UNIT_LIST = UNITS.join(', ')
 const FORMAT_PROMPT = `Responde SOLO con un objeto JSON con estas claves (listas vacías si no aplica). "dicho" es SOLO el nombre del producto tal como lo dijo ("pala trupe"), nunca la frase entera. Si el nombre se parece a uno del catálogo y el precio que menciona es su precio actual, ese es el producto.
 {"intencion":"ACCION|PREGUNTA|CHARLA","respuesta":texto|null,
 "movimientos":[{"tipo":"ENTRADA|VENTA|SALIDA","items":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número,"candidatos":[#],"costoUnitario":número|null,"precioUnitario":número|null,"precioTotal":número|null,"nuevoNombre":texto|null,"nuevaUnidad":unidad|null,"empaque":texto|null}],"metodoPago":"EFECTIVO|TARJETA|TRANSFERENCIA|YAPE"|null,"cliente":texto|null,"proveedor":texto|null,"motivo":texto|null,"boleta":bool,"institucion":texto|null,"documento":texto|null,"direccion":texto|null,"formato":"A4|TICKET"|null}],
-"conteos":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número}],
+"conteos":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"cantidad":número,"despues":bool}],
 "cambiosPrecio":[{"dicho":texto,"producto":#|null,"presentacion":n|null,"modo":"FIJO|MONTO|PORCENTAJE","valor":número}],
 "presentacionesNuevas":[{"dicho":texto,"producto":#|null,"nombre":texto,"unidad":unidad,"cuantasBase":número,"precio":número|null}],
 "productosNuevos":[{"dicho":texto,"nombre":texto,"unidad":unidad,"precio":número|null,"stock":número|null}],
@@ -1187,6 +1195,8 @@ export interface ProposalCount {
   product: CatalogProduct
   presentationId: string | null
   qty: number
+  /** true = lo que queda después de lo de este mensaje; si no, lo que había antes */
+  after?: boolean
 }
 
 export interface ProposalNewProduct {
@@ -1722,7 +1732,7 @@ export function buildProposal(ai: AiResult, catalog: CatalogProduct[], canManage
       )
       return
     }
-    counts.push({ key: `c${index}`, product, presentationId: pres.id, qty: Math.round(c.cantidad * 1000) / 1000 })
+    counts.push({ key: `c${index}`, product, presentationId: pres.id, qty: Math.round(c.cantidad * 1000) / 1000, after: c.despues })
   })
 
   const deactivations: ProposalDeactivation[] = []

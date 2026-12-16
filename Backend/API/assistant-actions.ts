@@ -2,6 +2,7 @@ import { prisma } from '@web/lib/prisma'
 import { Prisma, ProductUnit, StockMovementType } from '@web/lib/db'
 import { slugToSkuPrefix } from '@web/lib/sku-generator'
 import { createProduct } from './products'
+import { unitName } from './catalog-report'
 
 /**
  * Acciones que el asistente guarda después de que la persona toca "Sí, guardar":
@@ -206,7 +207,7 @@ export async function addPresentations(items: NewPresentationInput[]): Promise<s
       } else {
         await tx.productPresentation.create({ data: { ...data, productId: product.id, name } })
       }
-      lines.push(`${product.name}: ${name} = ${fmt(item.factor)} ${product.unit.toLowerCase()}`)
+      lines.push(`${product.name}: ${name} = ${fmt(item.factor)} ${unitName(product.unit, item.factor)}`)
     }
     return lines
   })
@@ -411,7 +412,7 @@ export async function editProducts(edits: ProductEditInput[], userId: string): P
       if (e.unit && e.unit !== p.unit) {
         const factor = e.unitFactor && e.unitFactor > 0 ? e.unitFactor : 1
         data.unit = e.unit
-        log.push({ productId: p.id, field: 'unidad', oldValue: p.unit, newValue: `${e.unit} (1 ${p.unit.toLowerCase()} = ${fmt(factor)} ${e.unit.toLowerCase()})` })
+        log.push({ productId: p.id, field: 'unidad', oldValue: p.unit, newValue: `${e.unit} (1 ${p.unit.toLowerCase()} = ${fmt(factor)} ${unitName(e.unit, factor)})` })
         parts.push(`unidad: ${p.unit.toLowerCase()} → ${e.unit.toLowerCase()}`)
         if (factor !== 1) {
           const newStock = round3(new Prisma.Decimal(p.stock).mul(factor))
@@ -493,7 +494,7 @@ export async function editPresentations(edits: PresentationEditInput[], userId: 
         if (e.factor && e.factor > 0 && !new Prisma.Decimal(pr.factorToBase).equals(e.factor)) {
           await tx.productPresentation.update({ where: { id: pr.id }, data: { factorToBase: round3(e.factor) } })
           log.push({ productId: pr.productId, field: `${pr.name} trae`, oldValue: fmt(pr.factorToBase), newValue: fmt(e.factor) })
-          parts.push(`${pr.name.toLowerCase()} trae ${fmt(e.factor)} ${pr.product.unit.toLowerCase()} (antes ${fmt(pr.factorToBase)})`)
+          parts.push(`${pr.name.toLowerCase()} trae ${fmt(e.factor)} ${unitName(pr.product.unit, e.factor)} (antes ${fmt(pr.factorToBase)})`)
         }
         if (e.makeDefault && !pr.isDefault) {
           await tx.productPresentation.updateMany({ where: { productId: pr.productId }, data: { isDefault: false } })
