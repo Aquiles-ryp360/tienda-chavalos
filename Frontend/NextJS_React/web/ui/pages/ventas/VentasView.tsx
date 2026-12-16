@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
+import { SkeletonList, EmptyState } from '@/ui/components/LoadState'
 import { ReceiptPreview } from '@/ui/components/ReceiptPreview'
 import { EditReceiptModal } from '@/ui/components/EditReceiptModal'
 import { BUSINESS_TIME_ZONE } from '@/lib/business-time'
@@ -205,7 +206,9 @@ export function VentasView({ user, initialSales = [] }: VentasViewProps) {
         <h1 className={styles.title}>Ventas y boletas</h1>
 
         {loading ? (
-          <div className={styles.loading}>Cargando ventas...</div>
+          <SkeletonList label="Cargando ventas" />
+        ) : sales.length === 0 ? (
+          <EmptyState title="Todavía no hay ventas" text="Las ventas que cobres en Vender aparecerán aquí." />
         ) : (
           <>
             {/* Mobile Cards View */}

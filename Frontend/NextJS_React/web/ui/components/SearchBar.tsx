@@ -2,6 +2,7 @@
 
 import { useRef, useEffect } from 'react'
 import styles from './searchBar.module.css'
+import { Spinner } from './LoadState'
 
 interface SearchBarProps {
   /** Valor actual del input (controlado) */
@@ -58,7 +59,7 @@ export function SearchBar({
       />
       {loading && (
         <span className={styles.spinnerIcon} aria-label="Buscando...">
-          <span className={styles.spinner} />
+          <Spinner size="sm" />
         </span>
       )}
       {value && !loading && (

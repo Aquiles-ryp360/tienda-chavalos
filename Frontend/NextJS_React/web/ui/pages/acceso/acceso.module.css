@@ -328,12 +328,6 @@
   line-height: 1.5;
 }
 
-.loading {
-  text-align: center;
-  color: var(--text-muted);
-  padding: 2rem;
-}
-
 /* ── Toast ── */
 .toast {
   position: fixed;

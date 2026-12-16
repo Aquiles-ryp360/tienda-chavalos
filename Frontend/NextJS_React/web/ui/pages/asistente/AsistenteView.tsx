@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
+import { Spinner } from '@/ui/components/LoadState'
 import type {
   AssistantType,
   AssistantUnit,
@@ -2018,7 +2019,8 @@ export function AsistenteView({ user, hasKey, pendingNotes }: AsistenteViewProps
           })}
 
           {phase === 'thinking' && (
-            <div className={`${styles.bubble} ${styles.bot} ${styles.thinking}`}>
+            <div className={`${styles.bubble} ${styles.bot} ${styles.thinking}`} role="status">
+              <Spinner size="sm" />
               <p>Pensando…</p>
             </div>
           )}

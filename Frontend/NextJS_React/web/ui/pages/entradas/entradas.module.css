@@ -16,8 +16,8 @@
 .confirm { background: var(--bg); border-radius: 8px; padding: var(--space-3); }
 .confirm ol { margin: var(--space-2) 0; padding-left: 1.25rem; }
 .ok { color: #15803d; font-weight: var(--font-semibold); }
-.error { color: #b91c1c; font-weight: var(--font-semibold); }
-.empty { color: var(--text-secondary); }
+.error { color: var(--danger); font-weight: var(--font-semibold); }
+.empty { color: var(--text-secondary); background: var(--bg-alt); border-radius: 8px; padding: var(--space-3) var(--space-4); }
 .history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .lines { margin: 0; padding-left: 1.25rem; }
 .voided { opacity: 0.6; }

@@ -7,6 +7,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Header } from '@/ui/components/Header'
 import { Button } from '@/ui/components/Button'
+import { LoadingPanel } from '@/ui/components/LoadState'
 import { formatMoneyPEN } from '@/lib/format-money'
 import { useToast } from '@/ui/components/Toast/ToastContext'
 import { CenteredAlertModal } from '@/ui/components/CenteredAlertModal'
@@ -634,7 +635,7 @@ export function ProductFormView({ user, productId }: ProductFormViewProps) {
       <>
         <Header user={user} />
         <div className={styles.container}>
-          <p>Cargando...</p>
+          <LoadingPanel text="Cargando producto" />
         </div>
       </>
     )

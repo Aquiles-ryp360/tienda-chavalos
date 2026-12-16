@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { LoadingPanel } from '@/ui/components/LoadState'
 import styles from '../tienda.module.css'
 
 interface Post {
@@ -133,7 +134,7 @@ export function ForumSection({ productId }: { productId: string }) {
       {/* Lista de posts */}
       <div className={styles.forumPosts}>
         {loading ? (
-          <p className={styles.forumLoading}>Cargando comentarios…</p>
+          <LoadingPanel text="Cargando comentarios" compact />
         ) : posts.length === 0 ? (
           <p className={styles.forumEmpty}>
             Aún no hay comentarios. ¡Sé el primero en preguntar o dejar tu opinión!

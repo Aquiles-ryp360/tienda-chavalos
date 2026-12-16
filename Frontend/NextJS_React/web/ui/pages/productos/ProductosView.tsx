@@ -5,6 +5,7 @@ import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
 import { SearchBar } from '@/ui/components/SearchBar'
+import { SkeletonList, EmptyState } from '@/ui/components/LoadState'
 import { formatMoneyPEN } from '@/lib/format-money'
 import { generateFullSku } from '@/lib/sku-generator'
 import { useToast } from '@/ui/components/Toast/ToastContext'
@@ -593,21 +594,18 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
         </div>
 
         {loading ? (
-          <div className={styles.loadingState}>
-            <div className={styles.spinner}></div>
-            <p>Cargando productos...</p>
-          </div>
+          <SkeletonList label="Cargando productos" />
         ) : products.length === 0 ? (
-          <div className={styles.emptyState}>
-            <p className={styles.emptyIcon}>📦</p>
-            <h3>{search ? 'No se encontraron productos' : 'No hay productos'}</h3>
-            <p>{search ? 'Prueba con otro nombre o SKU.' : 'Comienza creando tu primer producto'}</p>
+          <EmptyState
+            title={search ? 'No se encontraron productos' : 'Todavía no hay productos'}
+            text={search ? 'Prueba con otro nombre o código.' : 'Crea el primero para empezar a vender.'}
+          >
             {!search && canEdit && (
               <Button variant="primary" onClick={handleCreate}>
                 + Nuevo producto
               </Button>
             )}
-          </div>
+          </EmptyState>
         ) : (
           <>
             <div className={`${styles.resultsMeta} ${isStale ? styles.resultsStale : ''}`}>

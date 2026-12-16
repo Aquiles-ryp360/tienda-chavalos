@@ -6,6 +6,7 @@ import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
 import { SearchBar } from '@/ui/components/SearchBar'
+import { EmptyState } from '@/ui/components/LoadState'
 import { formatMoneyPEN, roundToDecimals } from '@/lib/format-money'
 import { useToast } from '@/ui/components/Toast/ToastContext'
 import { ShareWhatsAppModal } from '@/ui/components/ShareWhatsAppModal'
@@ -1135,7 +1136,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
               style={isMounted ? { paddingBottom: `${dynamicPadding}px` } : undefined}
             >
               {products.length === 0 && search && (
-                <div className={styles.noResults}>No se encontraron productos</div>
+                <EmptyState title="No se encontraron productos" text="Prueba con otro nombre o código." />
               )}
               {products.map((product) => {
                 const status = stockStatus(product)
