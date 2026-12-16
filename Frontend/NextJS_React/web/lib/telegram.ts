@@ -69,23 +69,26 @@ function keyboard(reply: ChatReply) {
  * tabla de verdad). Si Telegram no lo acepta, la tabla va en letra de ancho
  * fijo; y si eso también falla, el texto normal de siempre.
  */
-async function sendRich(chatId: number | string, reply: ChatReply): Promise<boolean> {
-  if (!reply.rich || reply.rich.length > 30_000) return false
+type Sent = { message_id: number }
+
+/** Devuelve el id del mensaje enviado, o null si no se pudo como tabla */
+async function sendRich(chatId: number | string, reply: ChatReply): Promise<number | null> {
+  if (!reply.rich || reply.rich.length > 30_000) return null
   try {
-    await tg('sendRichMessage', { chat_id: chatId, rich_message: { markdown: reply.rich }, ...keyboard(reply) })
+    const sent = await tg<Sent>('sendRichMessage', { chat_id: chatId, rich_message: { markdown: reply.rich }, ...keyboard(reply) })
     console.info('[telegram] consulta enviada como tabla')
-    return true
+    return sent.message_id
   } catch (error) {
     console.warn('[telegram] sin tabla enriquecida, uso letra de ancho fijo:', error instanceof Error ? error.message : error)
   }
   const html = richToHtml(reply.rich)
-  if (html.length > MAX_TEXT) return false
+  if (html.length > MAX_TEXT) return null
   try {
-    await tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...keyboard(reply) })
-    return true
+    const sent = await tg<Sent>('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...keyboard(reply) })
+    return sent.message_id
   } catch (error) {
     console.warn('[telegram] HTML rechazado, mando texto normal:', error instanceof Error ? error.message : error)
-    return false
+    return null
   }
 }
 
@@ -98,9 +101,12 @@ export async function sendDocument(chatId: number | string, file: ChatFile) {
   await tg('sendDocument', form)
 }
 
-/** Manda la respuesta del asistente (texto y después los archivos, si hay) */
-export async function sendReply(chatId: number | string, reply: ChatReply) {
-  await sendText(chatId, reply)
+/**
+ * Manda la respuesta del asistente (texto y después los archivos, si hay).
+ * Devuelve el id del mensaje que lleva botones, o null si no lleva.
+ */
+export async function sendReply(chatId: number | string, reply: ChatReply): Promise<number | null> {
+  const id = await sendText(chatId, reply)
   for (const file of reply.files ?? []) {
     try {
       await sendDocument(chatId, file)
@@ -109,11 +115,13 @@ export async function sendReply(chatId: number | string, reply: ChatReply) {
       await tg('sendMessage', { chat_id: chatId, text: `⚠️ No pude mandar ${file.name}. Descárgala desde Ventas en la web.` }).catch(() => undefined)
     }
   }
+  return reply.buttons?.length ? id : null
 }
 
 /** El texto (en partes si es muy largo; los botones van en la última) */
-async function sendText(chatId: number | string, reply: ChatReply) {
-  if (await sendRich(chatId, reply)) return
+async function sendText(chatId: number | string, reply: ChatReply): Promise<number> {
+  const rich = await sendRich(chatId, reply)
+  if (rich !== null) return rich
   const chunks: string[] = []
   let rest = reply.text || '…'
   while (rest.length > MAX_TEXT) {
@@ -122,15 +130,18 @@ async function sendText(chatId: number | string, reply: ChatReply) {
     rest = rest.slice(cutAt).trimStart()
   }
   chunks.push(rest)
+  let id = 0
   for (let i = 0; i < chunks.length; i++) {
     const last = i === chunks.length - 1
-    await tg('sendMessage', {
+    const sent = await tg<Sent>('sendMessage', {
       chat_id: chatId,
       text: chunks[i],
       link_preview_options: { is_disabled: true },
       ...(last ? keyboard(reply) : {}),
     })
+    id = sent.message_id
   }
+  return id
 }
 
 export async function typing(chatId: number | string, action: 'typing' | 'record_voice' = 'typing') {

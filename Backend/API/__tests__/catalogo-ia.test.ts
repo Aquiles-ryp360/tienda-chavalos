@@ -109,7 +109,7 @@ test('cambio de unidad con equivalencia y stock mínimo', () => {
   const e = p.productEdits![0]
   assert.equal(e.unit, 'UNIDAD')
   assert.equal(e.unitFactor, 40)
-  assert.match(productEditText(e), /unidad kilo → unidad \(1 kilo = 40 unidad, hay 800\)/)
+  assert.match(productEditText(e), /unidad kilo → unidad \(1 kilo = 40 unidades, hay 800\)/)
   assert.match(productEditText(e), /stock mínimo 10/)
 })
 
@@ -134,7 +134,7 @@ test('formas de venta: la base no se cambia; la caja sí', () => {
     true
   )
   const e = caja.presentationEdits![0]
-  assert.equal(presentationEditText(e), 'trae 30 kilo (antes 25), que sea la de siempre')
+  assert.equal(presentationEditText(e), 'trae 30 kilos (antes 25), que sea la de siempre')
   const s = emptyState()
   loadProposal(s, caja, true)
   assert.deepEqual(buildPayload(s).presentationEdits, [{ presentationId: 'pr3', factor: 30, makeDefault: true, remove: false }])
@@ -180,7 +180,7 @@ test('informes: lo que se acaba, categorías, observaciones y ventas', () => {
     { total: 20, items: [{ name: 'Codo de 4"', qty: 2, unit: 'UNIDAD', subtotal: 18 }, { name: 'Clavo de 3"', qty: 0.25, unit: 'KILO', subtotal: 2 }] },
     { total: 9, items: [{ name: 'Codo de 4"', qty: 1, unit: 'UNIDAD', subtotal: 9 }] },
   ])
-  assert.deepEqual(sales.rows[0], ['Codo de 4"', '3 unidad', '27.00'])
+  assert.deepEqual(sales.rows[0], ['Codo de 4"', '3 unidades', '27.00'])
   assert.equal(sales.footer[0], '2 ventas · Total S/ 29.00')
 })
 

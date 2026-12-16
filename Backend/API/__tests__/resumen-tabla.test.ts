@@ -62,7 +62,7 @@ test('venta con 2 productos: tabla con cantidad, precio, total y lo que queda', 
   assert.match(r.rich!, /\| Cemento Portland 50kg \| 4 bolsa \| 38\.00 \| 152\.00 \| 44 \|/)
   assert.match(r.rich!, /\*\*Total: S\/ 166\.00\*\*/)
   // El texto de siempre no cambia (para la web y por si Telegram no dibuja la tabla)
-  assert.match(r.text, /• 4 bolsa de Cemento Portland 50kg × S\/ 38\.00 = S\/ 152\.00 \(quedan 44\)/)
+  assert.match(r.text, /• 4 bolsas de Cemento Portland 50kg × S\/ 38\.00 = S\/ 152\.00 \(quedan 44\)/)
   assert.equal(summaryText(s, s.proposal!).includes('|'), false)
   assert.deepEqual(r.buttons?.[0].map((b) => b.data), ['g', 'x'])
 })

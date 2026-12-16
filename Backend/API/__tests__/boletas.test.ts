@@ -100,7 +100,7 @@ test('"boleta a nombre de Juan Alejandro para la I.E. San Juan Bosco, 3 bolsas d
   const s = emptyState()
   loadProposal(s, p, false)
   const reply = replyFor(s, false)
-  assert.match(reply.text, /3 unidad de Cemento Portland 50kg × S\/ 38\.00 = S\/ 114\.00/)
+  assert.match(reply.text, /3 unidades de Cemento Portland 50kg × S\/ 38\.00 = S\/ 114\.00/)
   assert.match(reply.text, /🧾 Boleta: Juan Alejandro · I\.E\. Primaria San Juan Bosco/)
   assert.ok(evaluate(s, false).ready, 'se guarda con el mismo botón Guardar')
 

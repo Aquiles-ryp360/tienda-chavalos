@@ -6,6 +6,7 @@ import * as outflowsAPI from './stock-outflows'
 import * as actions from './assistant-actions'
 import { ReceiptAccessError, updateSaleReceipt } from './receipts'
 import { parseReceiptFields, ReceiptFieldError } from './receipt-fields'
+import { unitName } from './catalog-report'
 
 /**
  * Guardar lo que el asistente propuso, una vez que la persona dijo "sí".
@@ -52,6 +53,8 @@ const MovementSchema = z.object({
   reason: z.string().trim().max(200).nullable().optional(),
   /** VENTA: datos de la boleta; se validan con parseReceiptFields */
   receipt: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** VENTA: registrarla aunque el stock no alcance ("Vender igual"); solo administradores */
+  forceStock: z.boolean().optional(),
 })
 type Movement = z.infer<typeof MovementSchema>
 
@@ -229,6 +232,9 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
     if (allItems.some((i) => !i.productId && !i.newProduct)) {
       return { status: 400, body: { error: 'Hay un producto sin elegir.' } }
     }
+    if (!isAdmin && movements.some((m) => m.forceStock)) {
+      return { status: 403, body: { error: 'Solo un administrador puede vender sin stock suficiente.' } }
+    }
     for (const m of movements) {
       if (m.type !== 'SALIDA') continue
       if (!isAdmin) {
@@ -305,10 +311,10 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
         })
         touchedProducts = true
         if (created.created) {
-          lines.push({ name: created.name, text: `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)}` })
+          lines.push({ name: created.name, text: `producto nuevo · ${unitName(np.unit)} a ${money(np.price)}` })
           autoNotes.push({
             text:
-              `Producto nuevo creado con el asistente: ${created.name} (${np.unit.toLowerCase()}, ${money(np.price)}). Revisar unidad, presentaciones y precio.` +
+              `Producto nuevo creado con el asistente: ${created.name} (${unitName(np.unit)}, ${money(np.price)}). Revisar unidad, presentaciones y precio.` +
               (m.type === 'VENTA' ? ' Se vendió sin registrar su llegada: contar el stock.' : ''),
             productId: created.id,
           })
@@ -341,7 +347,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
         for (const it of serialized.items) {
           lines.push({
             name: it.product.name,
-            text: `llegó +${fmt(it.baseQty)} ${it.product.unit.toLowerCase()} · ahora hay ${fmt(it.product.stock)}`,
+            text: `llegó +${fmt(it.baseQty)} ${unitName(it.product.unit, it.baseQty)} · ahora hay ${fmt(it.product.stock)}`,
           })
         }
       } else if (m.type === 'VENTA') {
@@ -352,6 +358,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
           receipt: saleReceipts[index],
           paymentMethod: m.paymentMethod ?? 'EFECTIVO',
           observations: m.paidWithYape ? 'Pagó con Yape (registrada con el asistente)' : 'Registrada con el asistente',
+          ...(m.forceStock ? { forcePhysicalStock: true, overrideNote: 'Vendido sin stock suficiente con el asistente' } : {}),
           items: items.map((i) => ({
             productId: i.productId,
             presentationId: i.presentationId,
@@ -367,7 +374,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
         for (const it of sale.items) {
           lines.push({
             name: it.product.name,
-            text: `vendido ${fmt(Number(it.soldQty))} ${(it.presentation?.name ?? it.soldUnit).toLowerCase()} · ${money(Number(it.subtotal))}`,
+            text: `vendido ${fmt(Number(it.soldQty))} ${unitName(it.presentation?.name ?? it.soldUnit, Number(it.soldQty))} · ${money(Number(it.subtotal))}`,
           })
         }
       } else {
@@ -379,12 +386,25 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
         saved.push({ type: 'SALIDA', number: outflow.reference })
         touchedProducts = true
         for (const l of outflow.lines) {
-          lines.push({ name: l.productName, text: `salió -${fmt(l.baseQty)} ${l.unit.toLowerCase()} · ahora hay ${fmt(l.newStock)}` })
+          lines.push({ name: l.productName, text: `salió -${fmt(l.baseQty)} ${unitName(l.unit, l.baseQty)} · ahora hay ${fmt(l.newStock)}` })
         }
       }
     }
 
-    // 1. Entradas, ventas y salidas, en ese orden (lo que llegó ya suma para vender)
+    // 1. Conteos primero: lo contado es lo que había antes de las ventas y llegadas
+    //    del mismo mensaje ("vendí 10, tengo 24" → 24 y luego la venta deja 14)
+    if (data.counts.length) {
+      const counted = await actions.applyCounts(data.counts, user.fullName)
+      touchedProducts = true
+      for (const c of counted) {
+        lines.push({
+          name: c.productName,
+          text: `contado: ${fmt(c.newStock)} ${unitName(c.unit, c.newStock)} (el sistema decía ${fmt(c.previousStock)})`,
+        })
+      }
+    }
+
+    // 2. Entradas, ventas y salidas, en ese orden (lo que llegó ya suma para vender)
     for (let i = 0; i < movements.length; i++) {
       try {
         await saveMovement(movements[i], i)
@@ -401,24 +421,24 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
             movements: saved,
             lines,
             notes: 0,
-            error: `No se guardó ${pending.join(', ')} (${reason}). Los cambios de precio, conteos y observaciones tampoco. Lo de arriba sí quedó guardado: no lo repitas.`,
+            error: `No se guardó ${pending.join(', ')} (${reason}). Los cambios de precio y observaciones tampoco. Lo de arriba sí quedó guardado: no lo repitas.`,
           } }
       }
     }
 
-    // 2. Productos nuevos sueltos (sin entrada ni venta)
+    // 3. Productos nuevos sueltos (sin entrada ni venta)
     for (const np of data.newProducts) {
       const created = await actions.createQuickProduct({ name: np.name, unit: np.unit, price: np.price, initialStock: np.stock })
       touchedProducts = true
       lines.push({
         name: created.name,
         text: created.created
-          ? `producto nuevo · ${np.unit.toLowerCase()} a ${money(np.price)} · hay ${fmtStock(np.stock)}`
+          ? `producto nuevo · ${unitName(np.unit)} a ${money(np.price)} · hay ${fmtStock(np.stock)}`
           : 'ya existía, no se creó otro',
       })
     }
 
-    // 3. Presentaciones nuevas
+    // 4. Presentaciones nuevas
     if (data.newPresentations.length) {
       const added = await actions.addPresentations(
         data.newPresentations.map((p) => ({ ...p, price: p.price ?? null }))
@@ -427,7 +447,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       for (const text of added) lines.push({ name: 'Nueva forma de venta', text })
     }
 
-    // 4. Cambios de precio
+    // 5. Cambios de precio
     if (data.priceChanges.length) {
       const changed = await actions.applyPriceChanges(data.priceChanges, user.id)
       touchedProducts = true
@@ -435,18 +455,6 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
         lines.push({
           name: c.productName,
           text: `precio ${c.targetName.toLowerCase()}: ${money(c.oldPrice)} → ${money(c.newPrice)}`,
-        })
-      }
-    }
-
-    // 5. Conteos
-    if (data.counts.length) {
-      const counted = await actions.applyCounts(data.counts, user.fullName)
-      touchedProducts = true
-      for (const c of counted) {
-        lines.push({
-          name: c.productName,
-          text: `contado: ${fmt(c.newStock)} ${c.unit.toLowerCase()} (antes ${fmt(c.previousStock)})`,
         })
       }
     }
