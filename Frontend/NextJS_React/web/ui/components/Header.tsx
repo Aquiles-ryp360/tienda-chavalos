@@ -29,7 +29,7 @@ export function Header({ user }: HeaderProps) {
     <header className={styles.header}>
       <div className={styles.container}>
         <Link href="/dashboard" className={styles.brand}>
-          <img src="/brand/chavalos-simbolo.png" alt="" width={36} height={36} className={styles.brandLogo} />
+          <img src="/brand/chavalos-simbolo.png" alt="" width={32} height={32} className={styles.brandLogo} />
           <span>Ferretería Chavalos</span>
         </Link>
 
@@ -51,7 +51,7 @@ export function Header({ user }: HeaderProps) {
             <div className={styles.userName}>{user.fullName}</div>
             <div className={styles.userRole}>{roleLabel(user.role)}</div>
           </div>
-          <Button variant="outline" size="small" onClick={handleLogout}>
+          <Button variant="outline" size="small" onClick={handleLogout} className={styles.logout}>
             Salir
           </Button>
         </div>

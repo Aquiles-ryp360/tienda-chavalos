@@ -95,3 +95,32 @@
     background: var(--bg);
   }
 }
+
+/* ============================================
+   ESTILO TALLER: ícono dentro de una pastilla ámbar
+   ============================================ */
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 30px;
+  border-radius: 15px;
+}
+
+.label {
+  font-size: 0.8125rem;
+}
+
+.navItem.active {
+  color: var(--primary-hover);
+}
+
+.navItem.active .icon {
+  transform: none;
+  background: var(--primary-bg);
+}
+
+.navItem.active::before {
+  display: none;
+}
