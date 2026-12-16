@@ -1,0 +1,129 @@
+.page {
+  min-height: 100dvh;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.main {
+  flex: 1;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) calc(var(--space-12) + 56px);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.name {
+  font-size: var(--font-xl);
+  font-weight: var(--font-bold);
+  color: var(--text);
+}
+
+.role {
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  color: var(--text-secondary);
+  background: var(--bg-alt);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+}
+
+.section {
+  margin-bottom: var(--space-6);
+}
+
+.sectionTitle {
+  font-size: var(--font-sm);
+  font-weight: var(--font-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin: 0 0 var(--space-2);
+}
+
+.note {
+  font-size: var(--font-sm);
+  color: var(--text-muted);
+  margin: calc(-1 * var(--space-1)) 0 var(--space-2);
+}
+
+.list {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  min-height: var(--touch-target-lg);
+  text-decoration: none;
+  color: var(--text);
+  border-top: 1px solid var(--divider);
+  transition: var(--transition);
+}
+
+.item:first-child {
+  border-top: none;
+}
+
+.item:active {
+  background: var(--bg);
+}
+
+@media (hover: hover) {
+  .item:hover {
+    background: var(--bg);
+  }
+}
+
+.icon {
+  font-size: 22px;
+  width: 28px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.label {
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+}
+
+.hint {
+  font-size: var(--font-sm);
+  color: var(--text-secondary);
+}
+
+.chevron {
+  font-size: 22px;
+  color: var(--text-muted);
+}
+
+.logout {
+  width: 100%;
+  min-height: var(--touch-target-lg);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--danger);
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}

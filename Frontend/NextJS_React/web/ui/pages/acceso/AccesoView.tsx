@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, FormEvent } from 'react'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
-import { accessRowControls, assignableRoles, type Role } from '@backend/API/roles'
+import { accessRowControls, assignableRoles, roleLabel, type Role } from '@backend/API/roles'
 import styles from './acceso.module.css'
 
 interface UsuarioAcceso {
@@ -18,8 +18,6 @@ interface UsuarioAcceso {
 interface Props {
   user: { id: string; fullName: string; role: string }
 }
-
-const ROLE_LABELS: Record<Role, string> = { SUPERADMIN: 'Superadmin', ADMIN: 'Admin', CAJERO: 'Cajero' }
 
 export function AccesoView({ user }: Props) {
   const [usuarios,      setUsuarios]      = useState<UsuarioAcceso[]>([])
@@ -145,7 +143,7 @@ export function AccesoView({ user }: Props) {
               <div className={styles.field}>
                 <label>Rol</label>
                 <select value={nuevoRol} onChange={e => setNuevoRol(e.target.value as Role)}>
-                  {rolesToGive.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                  {rolesToGive.map(r => <option key={r} value={r}>{roleLabel(r)}</option>)}
                 </select>
               </div>
             </div>
@@ -177,10 +175,10 @@ export function AccesoView({ user }: Props) {
                     value={u.role}
                     onChange={e => actualizarUsuario(u.id, { role: e.target.value as Role })}
                   >
-                    {rolesToGive.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                    {rolesToGive.map(r => <option key={r} value={r}>{roleLabel(r)}</option>)}
                   </select>
                 ) : (
-                  <span className={`${styles.roleSelect} ${styles[`role${u.role}`] ?? ''}`}>{ROLE_LABELS[u.role]}</span>
+                  <span className={`${styles.roleSelect} ${styles[`role${u.role}`] ?? ''}`}>{roleLabel(u.role)}</span>
                 )}
 
                 {/* Google Email */}

@@ -67,3 +67,9 @@ test('controles visibles en cada fila de Acceso', () => {
   assert.deepEqual(accessRowControls(SUPER, MAMA), { manage: true, role: true })
   assert.deepEqual(accessRowControls(SUPER, SUPER), { manage: false, role: false })
 })
+
+test('nombre del rol para mostrar', async () => {
+  const { roleLabel } = await import('../roles')
+  assert.equal(roleLabel('ADMIN'), 'Administrador')
+  assert.equal(roleLabel('CAJERO'), 'Cajero')
+})
