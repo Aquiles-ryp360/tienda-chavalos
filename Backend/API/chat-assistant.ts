@@ -6,6 +6,7 @@ import { saveConfirmed, type SaveResult } from './assistant-save'
 import { resolveProposalExtras } from './catalog-tools'
 import { findReceipts, receiptPdf, resolveReceiptEdits } from './receipts'
 import type { ReceiptFormat } from './receipt-fields'
+import { isAdminRole } from './roles'
 import {
   answerAwaiting,
   applyButton,
@@ -195,7 +196,6 @@ async function claimDraft(contactId: string, updatedAt: Date | null) {
 
 // ── Mensajes ────────────────────────────────────────────────────────────────
 
-const isAdminRole = (role: UserRole) => role === UserRole.ADMIN || role === UserRole.SUPERADMIN
 
 export const HELP_TEXT =
   'Cuéntame en un mensaje o un audio lo que pasó en la tienda, por ejemplo:\n' +

@@ -2,6 +2,7 @@ import { prisma } from '@web/lib/prisma'
 import type { Sale, ProductPresentation } from '@web/lib/db'
 import { PaymentMethod, StockMovementType, ProductUnit, Prisma, UserRole } from '@web/lib/db'
 import type { ReceiptFields } from './receipt-fields'
+import { isAdminRole } from './roles'
 
 const QUANTITY_EPSILON = 1e-9
 
@@ -247,7 +248,7 @@ function roundDecimal(value: number | Prisma.Decimal, decimals: number = 3): Pri
  */
 export async function createSale(input: CreateSaleInput): Promise<SaleWithDetails> {
   // Validar permisos para forcePhysicalStock
-  if (input.forcePhysicalStock && input.userRole !== UserRole.ADMIN && input.userRole !== UserRole.SUPERADMIN) {
+  if (input.forcePhysicalStock && !isAdminRole(input.userRole)) {
     throw new Error('Solo administrador puede usar forcePhysicalStock')
   }
 

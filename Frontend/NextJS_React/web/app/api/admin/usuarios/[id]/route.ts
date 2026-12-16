@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth-session'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
+import { accessChangeError, type AccessChange } from '@backend/API/roles'
 
 const UpdateSchema = z.object({
   googleEmail: z.string().email().nullable().optional(),
@@ -15,12 +16,21 @@ const UpdateSchema = z.object({
   fullName:    z.string().min(2).max(80).optional(),
 })
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+/** Revisa con las reglas de roles si quien pide puede hacer este cambio en esa cuenta */
+async function checkChange(id: string, change: AccessChange) {
+  let actor
   try {
-    await requireAdmin()
+    actor = await requireAdmin()
   } catch {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } })
+  if (!target) return NextResponse.json({ error: 'Usuario no encontrado' }, { status: 404 })
+  const reason = accessChangeError(actor, target, change)
+  return reason ? NextResponse.json({ error: reason }, { status: 403 }) : null
+}
+
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
 
   const { id } = await params
   const body   = await req.json().catch(() => null)
@@ -30,6 +40,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const data = parsed.data
+  const denied = await checkChange(id, data)
+  if (denied) return denied
 
   // Si se está asignando un googleEmail, verificar que no esté ya en uso por otro usuario
   if (data.googleEmail) {
@@ -51,13 +63,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  try {
-    await requireAdmin()
-  } catch {
-    return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-  }
-
   const { id } = await params
+  const denied = await checkChange(id, { googleEmail: null })
+  if (denied) return denied
 
   // Solo quita el googleEmail — no elimina el usuario del sistema
   const updated = await prisma.user.update({

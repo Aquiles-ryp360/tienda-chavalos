@@ -20,6 +20,7 @@ import { applySaleToProductCatalog } from '@/ui/catalog/product-catalog-store'
 import { useBackgroundCatalogSync } from '@/ui/hooks/useBackgroundCatalogSync'
 import { useSmartProductSearch } from '@/ui/hooks/useSmartProductSearch'
 import styles from './caja.module.css'
+import { isAdminRole } from '@backend/API/roles'
 
 // Unidades que permiten decimales (consistente con backend)
 const FRACTIONABLE_UNITS = new Set(['KILO', 'LITRO', 'METRO', 'CAJA', 'PAQUETE', 'ROLLO'])
@@ -866,7 +867,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
   }
 
   const renderGlobalDiscountActions = () => {
-    if (user.role !== 'ADMIN' && user.role !== 'SUPERADMIN') return null
+    if (!isAdminRole(user.role)) return null
 
     return (
       <div className={styles.globalDiscountActions}>
@@ -1061,7 +1062,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
                 Requiere: {insufficientStockError.requiredBaseQty} {insufficientStockError.unitBase}
               </p>
 
-              {(user.role === 'ADMIN' || user.role === 'SUPERADMIN') && (
+              {isAdminRole(user.role) && (
                 <>
                   <p className={styles.infoText}>
                     Como administrador, puedes confirmar esta venta igualmente (stock físico sí había).
@@ -1091,7 +1092,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
               >
                 Cancelar
               </Button>
-              {(user.role === 'ADMIN' || user.role === 'SUPERADMIN') && (
+              {isAdminRole(user.role) && (
                 <Button
                   variant="success"
                   disabled={isSubmitting}

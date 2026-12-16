@@ -3,20 +3,23 @@
 import { useState, useEffect, useCallback, FormEvent } from 'react'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
+import { accessRowControls, assignableRoles, type Role } from '@backend/API/roles'
 import styles from './acceso.module.css'
 
 interface UsuarioAcceso {
   id:          string
   username:    string
   fullName:    string
-  role:        'ADMIN' | 'CAJERO'
+  role:        Role
   googleEmail: string | null
   isActive:    boolean
 }
 
 interface Props {
-  user: { fullName: string; role: string }
+  user: { id: string; fullName: string; role: string }
 }
+
+const ROLE_LABELS: Record<Role, string> = { SUPERADMIN: 'Superadmin', ADMIN: 'Admin', CAJERO: 'Cajero' }
 
 export function AccesoView({ user }: Props) {
   const [usuarios,      setUsuarios]      = useState<UsuarioAcceso[]>([])
@@ -27,7 +30,8 @@ export function AccesoView({ user }: Props) {
   const [showForm, setShowForm]         = useState(false)
   const [nuevoNombre, setNuevoNombre]   = useState('')
   const [nuevoEmail,  setNuevoEmail]    = useState('')
-  const [nuevoRol,    setNuevoRol]      = useState<'ADMIN' | 'CAJERO'>('CAJERO')
+  const [nuevoRol,    setNuevoRol]      = useState<Role>('CAJERO')
+  const rolesToGive = assignableRoles(user.role)
   const [saving,      setSaving]        = useState(false)
 
   // Edición inline de email
@@ -100,8 +104,6 @@ export function AccesoView({ user }: Props) {
     setSaving(false)
   }
 
-  const ROLE_LABELS: Record<string, string> = { ADMIN: 'Admin', CAJERO: 'Cajero' }
-
   return (
     <div className={styles.page}>
       <Header user={user} />
@@ -142,9 +144,8 @@ export function AccesoView({ user }: Props) {
               </div>
               <div className={styles.field}>
                 <label>Rol</label>
-                <select value={nuevoRol} onChange={e => setNuevoRol(e.target.value as 'ADMIN' | 'CAJERO')}>
-                  <option value="CAJERO">Cajero</option>
-                  <option value="ADMIN">Admin</option>
+                <select value={nuevoRol} onChange={e => setNuevoRol(e.target.value as Role)}>
+                  {rolesToGive.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
                 </select>
               </div>
             </div>
@@ -159,7 +160,9 @@ export function AccesoView({ user }: Props) {
           <p className={styles.loading}>Cargando...</p>
         ) : (
           <div className={styles.tableWrap}>
-            {usuarios.map(u => (
+            {usuarios.map(u => {
+              const can = accessRowControls(user, u)
+              return (
               <div key={u.id} className={`${styles.row} ${!u.isActive ? styles.rowInactive : ''}`}>
                 {/* Identidad */}
                 <div className={styles.rowMain}>
@@ -167,15 +170,18 @@ export function AccesoView({ user }: Props) {
                   <span className={styles.rowUser}>@{u.username}</span>
                 </div>
 
-                {/* Rol */}
-                <select
-                  className={`${styles.roleSelect} ${styles[`role${u.role}`]}`}
-                  value={u.role}
-                  onChange={e => actualizarUsuario(u.id, { role: e.target.value as 'ADMIN' | 'CAJERO' })}
-                >
-                  <option value="CAJERO">Cajero</option>
-                  <option value="ADMIN">Admin</option>
-                </select>
+                {/* Rol: solo se cambia donde las reglas de roles lo permiten */}
+                {can.role ? (
+                  <select
+                    className={`${styles.roleSelect} ${styles[`role${u.role}`]}`}
+                    value={u.role}
+                    onChange={e => actualizarUsuario(u.id, { role: e.target.value as Role })}
+                  >
+                    {rolesToGive.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                  </select>
+                ) : (
+                  <span className={`${styles.roleSelect} ${styles[`role${u.role}`] ?? ''}`}>{ROLE_LABELS[u.role]}</span>
+                )}
 
                 {/* Google Email */}
                 <div className={styles.emailCell}>
@@ -195,6 +201,11 @@ export function AccesoView({ user }: Props) {
                       <button className={styles.btnOk} onClick={() => guardarEmail(u.id)}>✓</button>
                       <button className={styles.btnCancel} onClick={() => setEditingId(null)}>✕</button>
                     </div>
+                  ) : u.googleEmail && !can.manage ? (
+                    <div className={styles.emailSet}>
+                      <span className={styles.googleDot}>G</span>
+                      <span className={styles.emailText}>{u.googleEmail}</span>
+                    </div>
                   ) : u.googleEmail ? (
                     <div className={styles.emailSet}>
                       <span className={styles.googleDot}>G</span>
@@ -211,6 +222,8 @@ export function AccesoView({ user }: Props) {
                         title="Quitar acceso Google"
                       >✕</button>
                     </div>
+                  ) : !can.manage ? (
+                    <span className={styles.emailText}>Sin correo</span>
                   ) : (
                     <button
                       className={styles.btnAssign}
@@ -226,12 +239,14 @@ export function AccesoView({ user }: Props) {
                   <input
                     type="checkbox"
                     checked={u.isActive}
+                    disabled={!can.manage}
                     onChange={e => actualizarUsuario(u.id, { isActive: e.target.checked })}
                   />
                   <span className={styles.toggleSlider} />
                 </label>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
 

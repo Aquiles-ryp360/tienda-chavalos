@@ -7,6 +7,7 @@ import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
 import styles from './asistente.module.css'
+import { isAdminRole, isSuperRole } from '@backend/API/roles'
 
 interface ContactRow {
   id: string
@@ -50,8 +51,8 @@ function when(iso: string | null) {
 
 export function TelegramView({ user, hasToken, bot, webhookActive, webhookError, contacts, users, pending }: Props) {
   const router = useRouter()
-  const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
-  const isSuper = user.role === 'SUPERADMIN'
+  const isAdmin = isAdminRole(user.role)
+  const isSuper = isSuperRole(user.role)
   const [target, setTarget] = useState(user.id)
   const [link, setLink] = useState<{ url: string; userName: string; expiresAt: string | null } | null>(null)
   const [busy, setBusy] = useState(false)

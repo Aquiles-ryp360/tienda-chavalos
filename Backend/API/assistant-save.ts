@@ -7,6 +7,7 @@ import * as actions from './assistant-actions'
 import { ReceiptAccessError, updateSaleReceipt } from './receipts'
 import { parseReceiptFields, ReceiptFieldError } from './receipt-fields'
 import { unitName } from './catalog-report'
+import { isAdminRole } from './roles'
 
 /**
  * Guardar lo que el asistente propuso, una vez que la persona dijo "sí".
@@ -206,7 +207,7 @@ export async function saveConfirmed(input: unknown, user: SaveUser): Promise<Sav
       return { status: 400, body: { error: 'Faltan datos o hay una cantidad o precio inválido.' } }
     }
     const data = parsed.data
-    const isAdmin = user.role === UserRole.ADMIN || user.role === UserRole.SUPERADMIN
+    const isAdmin = isAdminRole(user.role)
     const movements = [...data.movements].sort((x, y) => ORDER[x.type] - ORDER[y.type])
     const allItems = movements.flatMap((m) => m.items)
 

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth-session'
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
+import { accessCreateError } from '@backend/API/roles'
 import { randomBytes, createHash } from 'crypto'
 
 const CreateSchema = z.object({
@@ -39,8 +40,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  let actor
   try {
-    await requireAdmin()
+    actor = await requireAdmin()
   } catch {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
@@ -52,6 +54,8 @@ export async function POST(req: NextRequest) {
   }
 
   const { fullName, googleEmail, role } = parsed.data
+  const denied = accessCreateError(actor.role, role)
+  if (denied) return NextResponse.json({ error: denied }, { status: 403 })
 
   // Verificar que el email no esté ya registrado
   const existing = await prisma.user.findUnique({ where: { googleEmail } })

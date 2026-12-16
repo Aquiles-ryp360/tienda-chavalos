@@ -6,6 +6,7 @@ import * as assistant from '@backend/API/assistant'
 import { findReceipts } from '@backend/API/receipts'
 import { resolveProposalExtras } from '@backend/API/catalog-tools'
 import { receiptListReply } from '@backend/API/chat-flow'
+import { isAdminRole } from '@backend/API/roles'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -93,7 +94,7 @@ export async function POST(request: NextRequest) {
       .map((t) => ({ role: t.role, content: t.content.slice(0, 3000) }))
 
     const ai = await assistant.interpretText(text, catalog, history)
-    const canManage = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
+    const canManage = isAdminRole(user.role)
     const proposal = assistant.buildProposal(ai, catalog, canManage, text)
     const warnings = await resolveProposalExtras(proposal, catalog, user)
     if (warnings.length) proposal.answer = [...warnings.map((w) => `⚠️ ${w}`), proposal.answer].filter(Boolean).join('\n\n')
