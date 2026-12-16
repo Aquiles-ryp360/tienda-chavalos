@@ -503,7 +503,7 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
           {canEdit && (
             <Button variant="primary" onClick={handleCreate} className={styles.newProductBtn}>
               <span className={styles.btnIcon}>+</span>
-              <span>Nuevo Producto</span>
+              <span>Nuevo producto</span>
             </Button>
           )}
         </div>
@@ -512,7 +512,7 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
           <SearchBar
             value={search}
             onChange={setSearch}
-            placeholder="Buscar por SKU o nombre de producto..."
+            placeholder="Nombre o código"
             loading={isSearching || isStale}
           />
         </div>
@@ -529,7 +529,7 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
             <p>{search ? 'Prueba con otro nombre o SKU.' : 'Comienza creando tu primer producto'}</p>
             {!search && canEdit && (
               <Button variant="primary" onClick={handleCreate}>
-                + Nuevo Producto
+                + Nuevo producto
               </Button>
             )}
           </div>
@@ -746,7 +746,7 @@ export function ProductosView({ user, initialProducts = [], initialTotal = 0 }: 
             {/* Modal Header */}
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>
-                {editingProduct ? 'Editar Producto' : 'Nuevo Producto'}
+                {editingProduct ? 'Editar producto' : 'Nuevo producto'}
               </h2>
               <button
                 className={styles.modalCloseBtn}

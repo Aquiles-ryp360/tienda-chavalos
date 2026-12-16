@@ -11,19 +11,19 @@
   
   /* Colors - Semantic */
   --secondary: #78716c;
-  --success: #10b981;
-  --success-light: #d1fae5;
-  --warning: #f59e0b;
-  --warning-light: #fef3c7;
-  --danger: #ef4444;
+  --success: #15803d;
+  --success-light: #dcfce7;
+  --warning: #c2410c;
+  --warning-light: #ffedd5;
+  --danger: #b91c1c;
   --danger-light: #fee2e2;
   --info: #06b6d4;
   --info-light: #cffafe;
 
   /* Stock Status Colors */
-  --stock-available: #10B981;
-  --stock-reorder: #F59E0B;
-  --stock-out: #EF4444;
+  --stock-available: #15803d;
+  --stock-reorder: #c2410c;
+  --stock-out: #b91c1c;
 
   /* Accessibility — Increased font scale (+15%) */
   --font-price: 1.15rem;       /* ~18.4px — prices */
@@ -36,7 +36,7 @@
   --card: #ffffff;
   --text: #1c1917;
   --text-secondary: #57534e;
-  --text-muted: #a8a29e;
+  --text-muted: #6f6863;
   --border: #e7e5e4;
   --border-focus: #d97706;
   --divider: #eeebe8;
@@ -75,7 +75,7 @@
   --space-12: 3rem;     /* 48px */
   
   /* Typography Scale */
-  --font-xs: 0.75rem;     /* 12px */
+  --font-xs: 0.8125rem; /* 13px: nada más chico en la app */
   --font-sm: 0.875rem;    /* 14px */
   --font-base: 1rem;      /* 16px */
   --font-md: 1.125rem;    /* 18px */
@@ -120,6 +120,7 @@ body {
   color: var(--text);
   font-size: 16px; /* Base font size para móvil */
   line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums; /* precios y stock alineados */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -230,10 +231,11 @@ textarea::placeholder {
 
 /* Prevent zoom on iOS */
 @supports (-webkit-touch-callout: none) {
+  /* !important: los estilos de cada pantalla ponían 14px y el iPhone hacía zoom al escribir */
   input,
   textarea,
   select {
-    font-size: 16px;
+    font-size: 16px !important;
   }
 }
 

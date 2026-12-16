@@ -19,11 +19,11 @@
 }
 
 .success {
-  border-color: #16a34a;
+  border-color: var(--success);
 }
 
 .error {
-  border-color: #dc2626;
+  border-color: var(--danger);
 }
 
 .title {
