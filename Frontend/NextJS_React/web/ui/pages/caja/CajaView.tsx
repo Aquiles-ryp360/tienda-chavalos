@@ -21,6 +21,7 @@ import { useBackgroundCatalogSync } from '@/ui/hooks/useBackgroundCatalogSync'
 import { useSmartProductSearch } from '@/ui/hooks/useSmartProductSearch'
 import styles from './caja.module.css'
 import { isAdminRole } from '@backend/API/roles'
+import { unitName } from '@backend/API/catalog-report'
 
 // Unidades que permiten decimales (consistente con backend)
 const FRACTIONABLE_UNITS = new Set(['KILO', 'LITRO', 'METRO', 'CAJA', 'PAQUETE', 'ROLLO'])
@@ -171,6 +172,12 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
   })
 
   const [cart, setCart] = useState<CartItem[]>([])
+  // Cuántas líneas de cada producto hay en el carrito (para marcar la tarjeta)
+  const inCartCount = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of cart) counts.set(item.product.id, (counts.get(item.product.id) ?? 0) + 1)
+    return counts
+  }, [cart])
   const [customerName, setCustomerName] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodUi>('EFECTIVO')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -1109,7 +1116,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
       <div className={styles.container}>
         <div className={styles.layout}>
           <div className={styles.section}>
-            <h2 className={styles.sectionTitle}>🔍 Productos</h2>
+            <h2 className={styles.sectionTitle}>Vender</h2>
 
             <div className={styles.searchBox}>
               <SearchBar
@@ -1127,26 +1134,31 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
               {products.length === 0 && search && (
                 <div className={styles.noResults}>No se encontraron productos</div>
               )}
-              {products.map((product) => (
-                <div
-                  key={product.id}
-                  className={styles.productCard}
-                  onClick={() => addToCart(product)}
-                >
-                  <div className={styles.productCardInfo}>
-                    <div className={styles.productName}>{product.name}</div>
-                    <div className={styles.productMeta}>
-                      <span className={styles.productSku}>{product.sku}</span>
-                      <span className={styles.productStock}>
-                        Stock: {product.stock} {product.unit}
+              {products.map((product) => {
+                const stock = Number(product.stock)
+                const low = stock > 0 && stock <= Number(product.minStock)
+                const lines = inCartCount.get(product.id) ?? 0
+                return (
+                  <button
+                    type="button"
+                    key={product.id}
+                    className={`${styles.productCard} ${lines ? styles.productInCart : ''}`}
+                    onClick={() => addToCart(product)}
+                  >
+                    <span className={styles.productCardInfo}>
+                      <span className={styles.productName}>{product.name}</span>
+                      <span className={styles.productMeta}>
+                        <span className={`${styles.productStock} ${stock <= 0 ? styles.stockOut : low ? styles.stockLow : ''}`}>
+                          {stock <= 0 ? 'Agotado' : `Quedan ${stock} ${unitName(String(product.unit), stock)}`}
+                        </span>
+                        <span className={styles.productSku}>{product.sku}</span>
                       </span>
-                    </div>
-                  </div>
-                  <div className={styles.productPrice}>
-                    {formatMoneyPEN(product.price)}
-                  </div>
-                </div>
-              ))}
+                    </span>
+                    <span className={styles.productPrice}>{formatMoneyPEN(product.price)}</span>
+                    <span className={styles.productAdd} aria-hidden>{lines ? '✓' : '+'}</span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
@@ -1171,7 +1183,7 @@ export function CajaView({ user, initialProducts = [] }: CajaViewProps) {
                 </span>
                 <span className={styles.floatingCartTotal}>{floatingCartTotalText}</span>
               </span>
-              <span className={styles.floatingCartAction}>Ver carrito</span>
+              <span className={styles.floatingCartAction}>Cobrar ›</span>
             </button>
           ) : null}
 
