@@ -16,6 +16,8 @@ import {
   evaluate,
   historyForAi,
   isNo,
+  linkExpiresAt,
+  linkNeverExpires,
   isYes,
   loadProposal,
   pruneTalk,
@@ -34,6 +36,8 @@ import {
   receiptsToSend,
 } from './chat-flow'
 
+export { linkNeverExpires }
+
 /**
  * Conversación del asistente por chat, con la base de datos. El canal
  * (Telegram, WhatsApp) solo traduce mensajes, audios y botones a estas
@@ -44,7 +48,6 @@ import {
 export type ChatChannel = 'TELEGRAM' | 'WHATSAPP'
 
 const DRAFT_MINUTES = 30
-const LINK_MINUTES = 15
 
 export interface ChatUser {
   id: string
@@ -61,12 +64,38 @@ export interface ContactWithUser {
 
 // ── Conectar un chat con un usuario ─────────────────────────────────────────
 
-export async function createLinkCode(userId: string, channel: ChatChannel) {
+export async function createLinkCode(userId: string, channel: ChatChannel, opts: { forOther?: boolean } = {}) {
   // 12 bytes → 16 caracteres [A-Za-z0-9_-]: sirve en el enlace de Telegram
   const code = randomBytes(12).toString('base64url')
-  const expiresAt = new Date(Date.now() + LINK_MINUTES * 60_000)
+  const expiresAt = linkExpiresAt(Boolean(opts.forOther))
   await prisma.chatLinkCode.create({ data: { code, userId, channel, expiresAt } })
   return { code, expiresAt }
+}
+
+/** Enlaces que todavía nadie usó y siguen sirviendo (para verlos y anularlos) */
+export async function listPendingLinks(channel: ChatChannel) {
+  const rows = await prisma.chatLinkCode.findMany({
+    where: { channel, usedAt: null, expiresAt: { gt: new Date() } },
+    include: { user: { select: { fullName: true } } },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  })
+  return rows.map((r) => ({
+    code: r.code,
+    userName: r.user.fullName,
+    createdAt: r.createdAt.toISOString(),
+    expiresAt: linkNeverExpires(r.expiresAt) ? null : r.expiresAt.toISOString(),
+  }))
+}
+
+/** Anula un enlace sin usar (lo deja vencido). Devuelve false si ya se usó o no existe. */
+export async function revokeLinkCode(code: string, channel: ChatChannel) {
+  if (!/^[A-Za-z0-9_-]{10,64}$/.test(code)) return false
+  const r = await prisma.chatLinkCode.updateMany({
+    where: { code, channel, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { expiresAt: new Date() },
+  })
+  return r.count === 1
 }
 
 /** Usa el código (una sola vez) y conecta el chat. Devuelve el nombre del usuario o null. */

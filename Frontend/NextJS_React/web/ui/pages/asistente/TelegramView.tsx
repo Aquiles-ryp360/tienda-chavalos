@@ -18,6 +18,14 @@ interface ContactRow {
   lastSeenAt: string | null
 }
 
+interface PendingLink {
+  code: string
+  userName: string
+  createdAt: string
+  /** null = no vence */
+  expiresAt: string | null
+}
+
 interface Props {
   user: { id: string; fullName: string; role: string }
   hasToken: boolean
@@ -26,6 +34,7 @@ interface Props {
   webhookError: string | null
   contacts: ContactRow[]
   users: { id: string; fullName: string; role: string }[]
+  pending: PendingLink[]
 }
 
 function when(iso: string | null) {
@@ -39,12 +48,12 @@ function when(iso: string | null) {
   })
 }
 
-export function TelegramView({ user, hasToken, bot, webhookActive, webhookError, contacts, users }: Props) {
+export function TelegramView({ user, hasToken, bot, webhookActive, webhookError, contacts, users, pending }: Props) {
   const router = useRouter()
   const isAdmin = user.role === 'ADMIN' || user.role === 'SUPERADMIN'
   const isSuper = user.role === 'SUPERADMIN'
   const [target, setTarget] = useState(user.id)
-  const [link, setLink] = useState<{ url: string; userName: string; expiresAt: string } | null>(null)
+  const [link, setLink] = useState<{ url: string; userName: string; expiresAt: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
@@ -81,10 +90,11 @@ export function TelegramView({ user, hasToken, bot, webhookActive, webhookError,
         error?: string
         url?: string
         userName?: string
-        expiresAt?: string
+        expiresAt?: string | null
       }
       if (!res.ok || !data.url) throw new Error(data.error || 'No se pudo crear el enlace')
-      setLink({ url: data.url, userName: data.userName ?? '', expiresAt: data.expiresAt ?? '' })
+      setLink({ url: data.url, userName: data.userName ?? '', expiresAt: data.expiresAt ?? null })
+      router.refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo crear el enlace')
     } finally {
@@ -99,6 +109,29 @@ export function TelegramView({ user, hasToken, bot, webhookActive, webhookError,
       setCopied(true)
     } catch {
       setCopied(false)
+    }
+  }
+
+  async function revoke(p: PendingLink) {
+    if (!confirm(`¿Anular el enlace para ${p.userName}? Si ya se lo mandaste, ya no le va a servir.`)) return
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/telegram/vincular', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: p.code }),
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data.error || 'No se pudo anular')
+      }
+      if (link?.url.endsWith(`=${p.code}`)) setLink(null)
+      router.refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo anular')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -193,7 +226,8 @@ export function TelegramView({ user, hasToken, bot, webhookActive, webhookError,
               {link ? (
                 <div className={styles.item}>
                   <span>
-                    Enlace para {link.userName} (sirve una sola vez y vence a las {when(link.expiresAt)}):
+                    Enlace para {link.userName} (sirve una sola vez
+                    {link.expiresAt ? ` y vence a las ${when(link.expiresAt)}` : ' y no vence'}):
                   </span>
                   <small className={styles.unit} style={{ wordBreak: 'break-all' }}>
                     {link.url}
@@ -215,6 +249,27 @@ export function TelegramView({ user, hasToken, bot, webhookActive, webhookError,
             </section>
           </>
         )}
+
+        {isAdmin && pending.length ? (
+          <section className={styles.card}>
+            <p className={styles.label}>Enlaces sin usar</p>
+            <ul className={styles.items}>
+              {pending.map((p) => (
+                <li key={p.code} className={styles.item}>
+                  <div className={styles.itemHead}>
+                    <span>{p.userName}</span>
+                  </div>
+                  <small className={styles.unit}>
+                    Creado {when(p.createdAt)} · {p.expiresAt ? `vence a las ${when(p.expiresAt)}` : 'no vence, sirve una sola vez'}
+                  </small>
+                  <Button variant="outline" disabled={busy} onClick={() => revoke(p)}>
+                    Anular
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <section className={styles.card}>
           <p className={styles.label}>{isAdmin ? 'Chats conectados' : 'Mi chat conectado'}</p>

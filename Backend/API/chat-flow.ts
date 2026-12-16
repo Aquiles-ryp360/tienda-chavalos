@@ -1412,3 +1412,21 @@ export function savedText(body: {
   if (body.error) L.push(`⚠️ ${body.error}`)
   return L.join('\n')
 }
+
+// ── Enlaces para conectar un chat ───────────────────────────────────────────
+
+/** Fecha que se guarda en un enlace que no vence (la columna no admite vacío) */
+export const LINK_NO_EXPIRY = new Date('9999-12-31T00:00:00.000Z')
+
+const LINK_MINUTES = 15
+
+/**
+ * Cuándo vence un enlace nuevo. El de uno mismo, a los 15 minutos; el que un
+ * administrador crea para otra persona no vence (se manda y puede tardar en
+ * abrirlo). Los dos sirven una sola vez.
+ */
+export function linkExpiresAt(forOther: boolean, now = Date.now()): Date {
+  return forOther ? LINK_NO_EXPIRY : new Date(now + LINK_MINUTES * 60_000)
+}
+
+export const linkNeverExpires = (expiresAt: Date | string) => new Date(expiresAt).getTime() >= LINK_NO_EXPIRY.getTime()
