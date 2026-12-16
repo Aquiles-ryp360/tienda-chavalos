@@ -18,7 +18,7 @@
 .searchWrapper:focus-within {
   border-color: var(--border-focus);
   border-width: 3px;
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
+  box-shadow: 0 0 0 4px rgba(180, 83, 9, 0.15);
 }
 
 .searchIcon {
