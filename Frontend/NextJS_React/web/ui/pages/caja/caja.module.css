@@ -2020,3 +2020,110 @@
     font-size: 20px;
   }
 }
+
+/* ============================================
+   ESCRITORIO (etapa 3): productos a lo ancho en tarjetas
+   y la venta en una columna fija a la derecha.
+   En celular y tableta no cambia nada.
+   ============================================ */
+@media (min-width: 1024px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+
+  .section {
+    border-right: 1px solid var(--border);
+  }
+
+  .sectionTitle {
+    font-size: 2.5rem;
+    padding: 20px 24px 0;
+  }
+
+  .searchBox {
+    padding: 12px 24px 18px;
+    max-width: 720px;
+  }
+
+  .productsGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    align-content: start;
+    gap: 12px;
+    padding: 20px 24px;
+  }
+
+  .productCard,
+  .productCard:first-of-type,
+  .productCard:last-of-type {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'info info'
+      'price add';
+    align-items: end;
+    gap: 12px;
+    min-height: 132px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    text-align: left;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .productCard:hover {
+    border-color: var(--primary);
+    box-shadow: 0 6px 18px rgba(28, 25, 23, 0.08);
+  }
+
+  .productInCart,
+  .productInCart:first-of-type,
+  .productInCart:last-of-type {
+    background: #fffbeb;
+    border-color: #f59e0b;
+  }
+
+  .productCardInfo {
+    grid-area: info;
+    align-self: start;
+  }
+
+  .productName {
+    font-size: 1rem;
+  }
+
+  .productPriceBox {
+    grid-area: price;
+    align-items: flex-start;
+  }
+
+  .productPrice {
+    font-size: 1.75rem;
+  }
+
+  .productAdd {
+    grid-area: add;
+    width: 40px;
+    height: 40px;
+    font-size: 22px;
+  }
+
+  .cartHeader {
+    background: var(--ink);
+  }
+
+  .cartTitle {
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+  }
+}
+
+@media (min-width: 1400px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 440px;
+  }
+}

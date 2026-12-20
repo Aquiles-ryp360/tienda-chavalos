@@ -258,3 +258,62 @@ a.row:active { background: var(--bg); }
   color: var(--text-secondary);
   text-decoration: none;
 }
+
+/* ============================================
+   COMPUTADORA (desde 1024 px): todo el ancho en dos columnas
+   El celular queda igual.
+   ============================================ */
+@media (min-width: 1024px) {
+  .container {
+    max-width: 1280px;
+    margin: 0;
+    padding: var(--space-6) var(--space-8) var(--space-8);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-6);
+    align-items: start;
+  }
+
+  .hello,
+  .footNote {
+    grid-column: 1 / -1;
+  }
+
+  .title {
+    font-size: 2.5rem;
+  }
+
+  .todayCard {
+    margin-bottom: var(--space-6);
+    padding: var(--space-6);
+    min-height: 100%;
+    justify-content: center;
+  }
+
+  .todayAmount {
+    font-family: var(--font-display);
+    font-size: 4rem;
+    font-weight: 800;
+    letter-spacing: 0;
+  }
+
+  /* Accesos rápidos al lado del total, uno debajo de otro */
+  .actions {
+    grid-template-columns: 1fr;
+    margin-bottom: var(--space-6);
+  }
+
+  .action {
+    flex-direction: row;
+    justify-content: flex-start;
+    min-height: 0;
+    padding: var(--space-4) var(--space-5);
+    font-size: var(--font-base);
+    text-align: left;
+  }
+
+  .sectionTitle {
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+  }
+}
