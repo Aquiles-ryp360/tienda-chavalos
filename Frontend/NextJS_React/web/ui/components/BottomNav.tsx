@@ -19,7 +19,7 @@ export function BottomNav({ userRole, isCartOpen = false }: BottomNavProps) {
   useEffect(() => { setMounted(true) }, [])
 
   return (
-    <nav className={`${styles.bottomNav} ${isCartOpen ? styles.hidden : ''}`}>
+    <nav className={`${styles.bottomNav} ${isCartOpen ? styles.hidden : ''}`} data-bottom-nav>
       {mainNav().map((item) => (
         <Link
           key={item.href}

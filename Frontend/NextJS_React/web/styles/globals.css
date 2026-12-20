@@ -274,12 +274,15 @@ body {
   -moz-text-size-adjust: 100%;
   -ms-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  /* Espacio para bottom nav en móvil */
+}
+
+/* Espacio para la barra de abajo del celular, solo en pantallas que la tienen */
+body:has([data-bottom-nav]) {
   padding-bottom: 80px;
 }
 
 @media (min-width: 1024px) {
-  body {
+  body:has([data-bottom-nav]) {
     padding-bottom: 0;
   }
 
