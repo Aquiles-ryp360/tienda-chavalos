@@ -216,7 +216,7 @@ select:focus {
   outline: none;
   border-color: var(--border-focus);
   border-width: 3px;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15);
+  box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.18); /* ámbar, como el borde */
 }
 
 input:disabled,
