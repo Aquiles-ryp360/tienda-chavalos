@@ -96,6 +96,9 @@
   --leading-normal: 1.5;
   --leading-relaxed: 1.75;
   
+  /* Menú lateral de la computadora */
+  --sidebar-width: 248px;
+
   /* Touch Targets (Mobile) */
   --touch-target: 44px;
   --touch-target-lg: 48px;
@@ -278,6 +281,11 @@ body {
 @media (min-width: 1024px) {
   body {
     padding-bottom: 0;
+  }
+
+  /* Las pantallas con menú lateral dejan su espacio a la izquierda */
+  body:has([data-sidebar]) {
+    padding-left: var(--sidebar-width);
   }
 }
 
