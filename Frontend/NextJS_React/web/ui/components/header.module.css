@@ -2,6 +2,13 @@
    HEADER - Mobile First (Simplificado)
    ============================================ */
 
+/* En la computadora el menú lateral toma su lugar */
+@media (min-width: 1024px) {
+  .header {
+    display: none;
+  }
+}
+
 .header {
   background: var(--card);
   border-bottom: 1px solid var(--border);
@@ -56,49 +63,6 @@
     font-size: var(--font-2xl);
     gap: var(--space-3);
   }
-}
-
-/* Desktop Navigation - Oculto en móvil */
-.nav {
-  display: none;
-}
-
-@media (min-width: 1024px) {
-  .nav {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    flex-wrap: nowrap;
-  }
-}
-
-.navLink {
-  color: var(--text-secondary);
-  text-decoration: none;
-  font-weight: var(--font-medium);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius);
-  transition: var(--transition);
-  font-size: var(--font-base);
-  white-space: nowrap;
-  min-height: var(--touch-target);
-  display: flex;
-  align-items: center;
-}
-
-.navLink:hover {
-  color: var(--primary);
-  background: var(--bg);
-}
-
-.navLink:active {
-  transform: scale(0.98);
-}
-
-.navLink.active {
-  color: var(--primary);
-  font-weight: var(--font-semibold);
-  background: var(--primary-bg);
 }
 
 .userInfo {
@@ -176,16 +140,6 @@
 .brandLogo {
   width: 32px;
   height: 32px;
-}
-
-.navLink {
-  color: #d6d3d1;
-}
-
-.navLink:hover,
-.navLink.active {
-  color: #fbbf24;
-  background: var(--ink-soft);
 }
 
 .userName {
