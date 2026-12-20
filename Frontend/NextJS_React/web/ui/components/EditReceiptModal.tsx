@@ -81,9 +81,11 @@ export function EditReceiptModal({
     <div className={styles.overlay} onClick={onClose}>
       <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div className={styles.header}>
-          <h2>Editar Datos de Boleta</h2>
-          <button className={styles.closeBtn} onClick={onClose}>
-            ×
+          <h2>Editar datos de la boleta</h2>
+          <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="Cerrar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
           </button>
         </div>
 

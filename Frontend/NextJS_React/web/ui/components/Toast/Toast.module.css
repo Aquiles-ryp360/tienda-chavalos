@@ -146,6 +146,8 @@
 
 /* ── Estilo Taller: aviso oscuro con borde de color, como el encabezado ── */
 .toastContainer { top: 64px; }
+/* En la computadora no hay banda arriba (el menú va al costado) */
+@media (min-width: 1024px) { .toastContainer { top: 24px; } }
 
 .toast {
   background: var(--ink);

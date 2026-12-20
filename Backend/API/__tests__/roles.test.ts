@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  accessChangeError, accessCreateError, accessRowControls, assignableRoles, isAdminRole, isSuperRole,
+  accessChangeError, accessCreateError, accessRowControls, assignableRoles, isAdminRole, isSuperRole, roleHint,
 } from '../roles'
 
 const SUPER = { id: 's', role: 'SUPERADMIN' }
@@ -72,4 +72,10 @@ test('nombre del rol para mostrar', async () => {
   const { roleLabel } = await import('../roles')
   assert.equal(roleLabel('ADMIN'), 'Administrador')
   assert.equal(roleLabel('CAJERO'), 'Cajero')
+})
+
+test('cada rol tiene su línea de qué puede hacer', () => {
+  assert.match(roleHint('CAJERO'), /Vende/)
+  assert.match(roleHint('ADMIN'), /precios/)
+  assert.equal(roleHint('OTRO'), '')
 })

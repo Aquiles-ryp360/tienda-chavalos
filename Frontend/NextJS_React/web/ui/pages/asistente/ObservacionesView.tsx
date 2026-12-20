@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
-import styles from './asistente.module.css'
+import styles from './telegram.module.css'
 
 export interface NoteRow {
   id: string
@@ -71,21 +71,19 @@ export function ObservacionesView({
 
   function row(note: NoteRow, action: 'REVISADA' | 'PENDIENTE') {
     return (
-      <li key={note.id} className={styles.item}>
-        <div className={styles.itemHead}>
-          <span>{note.text}</span>
-        </div>
-        <small className={styles.unit}>
+      <li key={note.id} className={styles.note}>
+        <span className={styles.noteText}>{note.text}</span>
+        <small className={styles.muted}>
           {note.userName} · {when(note.createdAt)}
           {note.product ? ` · ${note.product.name}` : ''}
         </small>
         {note.rawText ? (
-          <small className={styles.unit}>
+          <small className={styles.quote}>
             Dijo: <em>“{note.rawText}”</em>
           </small>
         ) : null}
-        <Button variant="outline" disabled={busy === note.id} onClick={() => mark(note, action)}>
-          {action === 'REVISADA' ? '✓ Ya lo revisé' : 'Volver a pendientes'}
+        <Button variant="outline" size="small" disabled={busy === note.id} onClick={() => mark(note, action)} className={styles.noteBtn}>
+          {action === 'REVISADA' ? 'Ya lo revisé' : 'Volver a pendientes'}
         </Button>
       </li>
     )
@@ -95,31 +93,35 @@ export function ObservacionesView({
     <>
       <Header user={user} />
       <main className={styles.container}>
-      <h1 className={styles.title}>Observaciones del asistente</h1>
-      <p className={styles.help}>
-        Lo que el asistente anotó para revisar: unidades o precios poco claros, productos nuevos y cambios que pidió
-        alguien sin permiso. Corrige en Productos y marca cada una como revisada.
-      </p>
-      <Link href="/asistente" className={styles.notesLink}>
-        ← Volver al asistente
-      </Link>
-      {error ? <p className={styles.error}>{error}</p> : null}
+        <div className={styles.head}>
+          <Link href="/asistente" className={styles.back}>‹ Volver al asistente</Link>
+          <h1 className={styles.title}>Observaciones del asistente</h1>
+          <p className={styles.help}>
+            Lo que el asistente anotó para revisar: unidades o precios poco claros, productos nuevos y cambios que pidió
+            alguien sin permiso. Corrige en Productos y marca cada una como revisada.
+          </p>
+        </div>
+        {error ? <p className={styles.error} role="alert">{error}</p> : null}
 
-      <section className={styles.card}>
-        <p className={styles.label}>Pendientes ({open.length})</p>
-        {open.length ? (
-          <ul className={styles.items}>{open.map((n) => row(n, 'REVISADA'))}</ul>
-        ) : (
-          <p className={styles.empty}>No hay observaciones pendientes.</p>
-        )}
-      </section>
+        <div className={styles.columns}>
+          <section className={`${styles.card} ${styles.column}`}>
+            <h2 className={styles.cardTitle}>
+              Pendientes {open.length > 0 && <span className={styles.count}>{open.length}</span>}
+            </h2>
+            {open.length ? (
+              <ul className={styles.notes}>{open.map((n) => row(n, 'REVISADA'))}</ul>
+            ) : (
+              <p className={styles.empty}>No hay observaciones pendientes.</p>
+            )}
+          </section>
 
-      {done.length ? (
-        <section className={styles.card}>
-          <p className={styles.label}>Revisadas hace poco</p>
-          <ul className={styles.items}>{done.map((n) => row(n, 'PENDIENTE'))}</ul>
-        </section>
-      ) : null}
+          {done.length ? (
+            <section className={`${styles.card} ${styles.column}`}>
+              <h2 className={styles.cardTitle}>Revisadas hace poco</h2>
+              <ul className={styles.notes}>{done.map((n) => row(n, 'PENDIENTE'))}</ul>
+            </section>
+          ) : null}
+        </div>
       </main>
       <BottomNav userRole={user.role} />
     </>

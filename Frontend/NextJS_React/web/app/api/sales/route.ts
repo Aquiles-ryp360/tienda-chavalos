@@ -114,17 +114,20 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const result = await salesAPI.listSales({
-      userId: user.role === 'CAJERO' ? user.id : undefined,
-      startDate,
-      endDate,
-      limit,
-      offset,
-    })
+    const userId = user.role === 'CAJERO' ? user.id : undefined
+    const search = searchParams.get('search')?.trim() || undefined
+    // El resumen (total, pagos, horas, lo más vendido) solo tiene sentido para un rango de fechas
+    const wantsSummary = searchParams.get('summary') === '1' && startDate && endDate
+
+    const [result, summary] = await Promise.all([
+      salesAPI.listSales({ userId, startDate, endDate, search, limit, offset }),
+      wantsSummary ? salesAPI.getSalesSummary({ userId, startDate, endDate }) : Promise.resolve(null),
+    ])
 
     return NextResponse.json({
       ...result,
       sales: result.sales.map(serializeListedSale),
+      summary,
     })
   } catch (error: unknown) {
     console.error('Error en GET /api/sales:', error)

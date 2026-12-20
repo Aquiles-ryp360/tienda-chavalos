@@ -4,7 +4,7 @@
  */
 
 /** Hora de 0 a 23 en Lima */
-function limaHour(date: Date): number {
+export function limaHour(date: Date): number {
   const h = new Intl.DateTimeFormat('es-PE', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Lima' }).format(date)
   return Number(h) % 24
 }
