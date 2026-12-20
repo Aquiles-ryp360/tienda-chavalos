@@ -20,6 +20,15 @@ const ROLE_LABELS: Record<Role, string> = { SUPERADMIN: 'Superadmin', ADMIN: 'Ad
 /** Nombre del rol para mostrar a la persona */
 export const roleLabel = (role: string): string => ROLE_LABELS[role as Role] ?? role
 
+const ROLE_HINTS: Record<Role, string> = {
+  SUPERADMIN: 'Todo, también la parte técnica',
+  ADMIN: 'Vende y además cambia precios, productos y accesos',
+  CAJERO: 'Vende, registra llegadas y usa el asistente',
+}
+
+/** Qué puede hacer cada rol, en una línea, para elegirlo al dar acceso */
+export const roleHint = (role: string): string => ROLE_HINTS[role as Role] ?? ''
+
 export interface AccessActor { id: string; role: string }
 export interface AccessTarget { id: string; role: string }
 export interface AccessChange {
