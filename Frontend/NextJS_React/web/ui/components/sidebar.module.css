@@ -1,0 +1,176 @@
+/* ============================================
+   MENÚ LATERAL (solo computadora, desde 1024 px)
+   Estilo Taller: banda oscura, activo en ámbar
+   ============================================ */
+
+.sidebar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--sidebar-width);
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-5) var(--space-3) var(--space-4);
+    background: var(--ink);
+    color: var(--on-ink);
+    overflow-y: auto;
+  }
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-4);
+  color: var(--on-ink);
+  text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--on-ink);
+  text-decoration: none;
+}
+
+.brandLogo {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: var(--on-ink);
+  padding: 2px;
+}
+
+.brandText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.brandName {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.brandSub {
+  font-size: var(--font-xs);
+  color: var(--on-ink-muted);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.groupTitle {
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  font-size: var(--font-xs);
+  font-weight: var(--font-bold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--on-ink-muted);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  color: #e7e5e4;
+  font-size: 0.9375rem;
+  font-weight: var(--font-medium);
+  text-decoration: none;
+  transition: var(--transition-fast);
+}
+
+.link:hover {
+  color: var(--on-ink);
+  background: var(--ink-soft);
+  text-decoration: none;
+}
+
+.link.active {
+  color: var(--accent-on-ink);
+  background: rgba(251, 191, 36, 0.14);
+  font-weight: var(--font-bold);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--accent-on-ink);
+  outline-offset: 2px;
+}
+
+.user {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-2) 0;
+  border-top: 1px solid var(--ink-soft);
+}
+
+.avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink-soft);
+  color: var(--accent-on-ink);
+  font-weight: var(--font-bold);
+}
+
+.userText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.userName {
+  font-weight: var(--font-bold);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.userRole {
+  font-size: var(--font-xs);
+  color: var(--on-ink-muted);
+}
+
+.logout {
+  flex-shrink: 0;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  color: var(--on-ink-muted);
+}
+
+.logout:hover {
+  color: var(--on-ink);
+  background: var(--ink-soft);
+}

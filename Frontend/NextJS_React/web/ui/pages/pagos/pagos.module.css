@@ -1,107 +1,165 @@
+/* ============================================
+   PAGOS Y YAPE — estilo Taller
+   Celular: tarjetas una debajo de otra. Computadora: tres columnas.
+   ============================================ */
+
 .page {
-  padding: var(--space-6);
-  max-width: 1100px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: 1280px;
+  padding: var(--space-4) var(--space-4) var(--space-8);
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-4);
+}
+
+@media (min-width: 1024px) {
+  .page {
+    padding: var(--space-6) var(--space-8) var(--space-8);
+  }
 }
 
 .header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .title {
-  font-size: var(--font-2xl);
-  font-weight: var(--font-bold);
-  color: var(--text);
-  margin-bottom: var(--space-1);
+  font-size: 2rem;
+  line-height: 1.05;
 }
 
 .subtitle {
   color: var(--text-secondary);
-  line-height: 1.5;
+  font-size: var(--font-sm);
 }
 
 .cards {
   display: grid;
-  gap: var(--space-5);
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+}
+
+@media (min-width: 768px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+    align-items: start;
+  }
 }
 
 .card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.cardTitle {
-  font-weight: var(--font-semibold);
-  font-size: var(--font-lg);
-  color: var(--text);
-  display: flex;
+/* La tarjeta del QR va oscura, como la banda del encabezado */
+.card:first-child {
+  background: var(--ink);
+  color: var(--on-ink);
+  border-color: var(--ink);
   align-items: center;
-  gap: var(--space-2);
+}
+
+.card:first-child .cardTitle {
+  color: var(--on-ink);
+  align-self: flex-start;
+}
+
+.cardTitle {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
 }
 
 .qrWrapper {
-  background: var(--bg-alt);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+  background: #fff;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) !important;
+  min-height: 0 !important;
+  cursor: zoom-in;
 }
 
 .qrImage {
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  display: block;
+  width: 220px;
+  height: 220px;
   object-fit: contain;
 }
 
+@media (min-width: 768px) {
+  .qrImage {
+    width: 240px;
+    height: 240px;
+  }
+}
+
 .qrHint {
-  color: var(--text-secondary);
   font-size: var(--font-sm);
+  color: var(--on-ink-muted);
 }
 
 .dataRow {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  font-size: var(--font-base);
-  color: var(--text);
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--divider);
 }
 
 .label {
   color: var(--text-secondary);
-  font-weight: var(--font-medium);
+  font-size: var(--font-sm);
 }
 
 .value {
-  font-family: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-bold);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Instrucciones: número a la izquierda y texto al lado */
+.card:last-child .dataRow {
+  justify-content: flex-start;
+  border-bottom: 0;
+  padding: var(--space-1) 0;
+}
+
+.card:last-child .label {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.125rem;
+  color: var(--primary);
+}
+
+.card:last-child .value {
+  font-weight: var(--font-normal);
+  text-align: left;
+}
+
+.buttonsStack {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .primaryBtn,
 .secondaryBtn {
-  border: none;
-  border-radius: var(--radius-md);
-  padding: var(--space-3) var(--space-4);
-  cursor: pointer;
-  font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-sm);
-  min-width: 150px;
+  flex: 1 1 160px;
+  min-height: 48px;
+  border-radius: var(--radius);
+  font-weight: var(--font-bold);
 }
 
 .primaryBtn {
@@ -109,16 +167,18 @@
   color: #fff;
 }
 
-.secondaryBtn {
-  background: var(--bg-alt);
-  color: var(--text);
-  border: 1px solid var(--border);
+.primaryBtn:hover {
+  background: var(--primary-hover);
 }
 
-.buttonsStack {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+.secondaryBtn {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid #d6d3d1;
+}
+
+.secondaryBtn:hover {
+  background: var(--bg);
 }
 
 .copyOk {
@@ -131,14 +191,15 @@
   font-weight: var(--font-semibold);
 }
 
+/* ── QR ampliado ── */
 .qrModalOverlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.65);
+  z-index: 2000;
+  background: rgba(28, 25, 23, 0.85);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 2000;
   padding: var(--space-4);
 }
 
@@ -147,55 +208,27 @@
   background: #fff;
   border-radius: var(--radius-lg);
   padding: var(--space-4);
-  max-width: 92vw;
-  max-height: 86vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: var(--shadow-lg);
+  max-width: min(92vw, 640px);
 }
 
 .qrModalImage {
+  display: block;
   width: 100%;
-  height: 100%;
-  object-fit: contain;
-  max-width: 92vw;
-  max-height: 80vh;
+  height: auto;
 }
 
 .qrCloseBtn {
   position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  font-size: var(--font-lg);
-}
-
-@media (max-width: 640px) {
-  .page {
-    padding: var(--space-4);
-  }
-
-  .header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .primaryBtn,
-  .secondaryBtn {
-    width: 100%;
-  }
-
-  .dataRow {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
-  }
+  top: -18px;
+  right: -18px;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--on-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }

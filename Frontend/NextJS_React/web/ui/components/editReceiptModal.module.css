@@ -233,3 +233,54 @@
     width: 100%;
   }
 }
+
+/* ============================================
+   ESTILO TALLER: encabezado oscuro, campos con borde claro
+   ============================================ */
+.overlay {
+  background: rgba(28, 25, 23, 0.55);
+  z-index: 1100;
+}
+
+.header {
+  background: var(--ink);
+  color: var(--on-ink);
+  border-bottom: 0;
+}
+
+.header h2 {
+  color: var(--on-ink);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.closeBtn {
+  color: var(--on-ink);
+  background: transparent;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  min-height: 0 !important;
+  padding: 0 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+}
+
+.closeBtn:hover {
+  background: var(--ink-soft);
+  color: var(--on-ink);
+}
+
+.formGroup label {
+  font-weight: var(--font-bold);
+  font-size: var(--font-sm);
+  color: var(--text);
+}
+
+.formGroup input,
+.formGroup select,
+.formGroup textarea {
+  border: 1px solid #d6d3d1;
+}

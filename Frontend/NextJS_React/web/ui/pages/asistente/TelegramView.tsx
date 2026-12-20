@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Header } from '@/ui/components/Header'
 import { BottomNav } from '@/ui/components/BottomNav'
 import { Button } from '@/ui/components/Button'
-import styles from './asistente.module.css'
+import styles from './telegram.module.css'
 import { isAdminRole, isSuperRole } from '@backend/API/roles'
 
 interface ContactRow {
@@ -156,145 +156,168 @@ export function TelegramView({ user, hasToken, bot, webhookActive, webhookError,
 
   const forSelf = target === user.id
 
+  const PLANE = (
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M21 4 3 11l6 2 2 6 3-4 5 4z" />
+    </svg>
+  )
+
   return (
     <>
       <Header user={user} />
       <main className={styles.container}>
-        <h1 className={styles.title}>Asistente por Telegram</h1>
-        <p className={styles.help}>
-          Escribe o manda un audio al bot de la tienda con lo que llegó, lo que vendiste o un precio. El bot te muestra
-          lo que va a guardar y solo lo guarda cuando le dices “sí”.
-        </p>
-        <Link href="/asistente" className={styles.notesLink}>
-          ← Volver al asistente
-        </Link>
-        {error ? <p className={styles.error}>{error}</p> : null}
-        {info ? <p className={styles.help}>✅ {info}</p> : null}
+        <div className={styles.head}>
+          <Link href="/asistente" className={styles.back}>‹ Volver al asistente</Link>
+          <h1 className={styles.title}>Asistente por Telegram</h1>
+          <p className={styles.help}>
+            Escribe o manda un audio al bot de la tienda con lo que llegó, lo que vendiste o un precio. El bot te muestra
+            lo que va a guardar y solo lo guarda cuando le dices “sí”.
+          </p>
+        </div>
+        {error ? <p className={styles.error} role="alert">{error}</p> : null}
+        {info ? <p className={styles.info} role="status">{info}</p> : null}
 
+        {/* Estado del bot: banda oscura */}
         {!hasToken ? (
-          <section className={styles.card}>
-            <p className={styles.label}>Falta configurar el bot</p>
-            <p className={styles.empty}>
-              {isSuper
-                ? 'Crea el bot con @BotFather en Telegram y agrega su clave en Vercel como TELEGRAM_BOT_TOKEN. Después vuelve a publicar y entra aquí.'
-                : 'El administrador todavía no configuró el bot.'}
-            </p>
+          <section className={styles.botBand}>
+            <span className={styles.botIcon}>{PLANE}</span>
+            <div className={styles.botText}>
+              <span className={styles.botName}>Falta configurar el bot</span>
+              <span className={styles.botSub}>
+                {isSuper
+                  ? 'Crea el bot con @BotFather en Telegram y agrega su clave en Vercel como TELEGRAM_BOT_TOKEN. Después vuelve a publicar y entra aquí.'
+                  : 'El administrador todavía no configuró el bot.'}
+              </span>
+            </div>
           </section>
         ) : !bot ? (
-          <section className={styles.card}>
-            <p className={styles.label}>Telegram no reconoce la clave del bot</p>
-            <p className={styles.empty}>Revisa TELEGRAM_BOT_TOKEN en Vercel.</p>
+          <section className={styles.botBand}>
+            <span className={styles.botIcon}>{PLANE}</span>
+            <div className={styles.botText}>
+              <span className={styles.botName}>Telegram no reconoce la clave del bot</span>
+              <span className={styles.botSub}>Revisa TELEGRAM_BOT_TOKEN en Vercel.</span>
+            </div>
           </section>
         ) : (
-          <>
+          <section className={styles.botBand}>
+            <span className={styles.botIcon}>{PLANE}</span>
+            <div className={styles.botText}>
+              <span className={styles.botName}>@{bot.username}</span>
+              <span className={styles.botSub}>
+                {webhookActive ? 'Recibe mensajes' : 'Todavía no recibe mensajes: actívalo una vez'}
+                {` · ${contacts.length === 1 ? '1 chat conectado' : `${contacts.length} chats conectados`}`}
+                {webhookError ? `. Último error de Telegram: ${webhookError}` : ''}
+              </span>
+            </div>
+            <span className={`${styles.status} ${webhookActive ? styles.statusOn : styles.statusOff}`}>
+              <i aria-hidden /> {webhookActive ? 'Activo' : 'Sin activar'}
+            </span>
             {isSuper ? (
-              <section className={styles.card}>
-                <p className={styles.label}>Bot @{bot.username}</p>
-                <p className={styles.empty}>
-                  {webhookActive ? '✅ Recibiendo mensajes.' : 'Todavía no recibe mensajes: actívalo una vez.'}
-                  {webhookError ? ` Último error de Telegram: ${webhookError}` : ''}
-                </p>
-                <Button variant={webhookActive ? 'outline' : 'primary'} disabled={busy} onClick={activate}>
-                  {webhookActive ? 'Volver a activar' : 'Activar bot'}
-                </Button>
-              </section>
+              <button type="button" className={webhookActive ? styles.bandBtn : styles.bandBtnMain} disabled={busy} onClick={activate}>
+                {webhookActive ? 'Volver a activar' : 'Activar bot'}
+              </button>
             ) : null}
-
-            <section className={styles.card}>
-              <p className={styles.label}>Conectar un Telegram</p>
-              {isAdmin ? (
-                <label className={styles.unit}>
-                  ¿Para quién?{' '}
-                  <select
-                    value={target}
-                    onChange={(e) => {
-                      setTarget(e.target.value)
-                      setLink(null)
-                    }}
-                  >
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.fullName}
-                        {u.id === user.id ? ' (yo)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              <Button disabled={busy} onClick={makeLink}>
-                {forSelf ? 'Conectar mi Telegram' : 'Crear enlace para esa persona'}
-              </Button>
-              {link ? (
-                <div className={styles.item}>
-                  <span>
-                    Enlace para {link.userName} (sirve una sola vez
-                    {link.expiresAt ? ` y vence a las ${when(link.expiresAt)}` : ' y no vence'}):
-                  </span>
-                  <small className={styles.unit} style={{ wordBreak: 'break-all' }}>
-                    {link.url}
-                  </small>
-                  {forSelf ? (
-                    <a href={link.url} target="_blank" rel="noopener noreferrer" className={styles.notesLink}>
-                      Abrir Telegram y tocar “Iniciar” →
-                    </a>
-                  ) : (
-                    <small className={styles.unit}>
-                      Mándaselo y que lo abra en su celular con Telegram instalado, luego toque “Iniciar”.
-                    </small>
-                  )}
-                  <Button variant="outline" onClick={copy}>
-                    {copied ? '✓ Copiado' : 'Copiar enlace'}
-                  </Button>
-                </div>
-              ) : null}
-            </section>
-          </>
+          </section>
         )}
 
-        {isAdmin && pending.length ? (
-          <section className={styles.card}>
-            <p className={styles.label}>Enlaces sin usar</p>
-            <ul className={styles.items}>
-              {pending.map((p) => (
-                <li key={p.code} className={styles.item}>
-                  <div className={styles.itemHead}>
-                    <span>{p.userName}</span>
+        <div className={styles.columns}>
+          {hasToken && bot ? (
+            <div className={styles.column}>
+              <section className={styles.card}>
+                <h2 className={styles.cardTitle}>{isAdmin ? 'Conectar a alguien' : 'Conectar mi Telegram'}</h2>
+                <p className={styles.muted}>Creas un enlace, se abre en Telegram y al tocar “Iniciar” queda conectado. Sirve una sola vez.</p>
+                {isAdmin ? (
+                  <label className={styles.field}>
+                    <span>Para quién</span>
+                    <select
+                      value={target}
+                      onChange={(e) => {
+                        setTarget(e.target.value)
+                        setLink(null)
+                      }}
+                    >
+                      {users.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.fullName}
+                          {u.id === user.id ? ' (yo)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                <Button disabled={busy} onClick={makeLink}>
+                  {forSelf ? 'Conectar mi Telegram' : 'Crear enlace para esa persona'}
+                </Button>
+                {link ? (
+                  <div className={styles.linkBox}>
+                    <span>
+                      Enlace para <b>{link.userName}</b> (sirve una sola vez
+                      {link.expiresAt ? ` y vence a las ${when(link.expiresAt)}` : ' y no vence'}):
+                    </span>
+                    <code className={styles.linkUrl}>{link.url}</code>
+                    {forSelf ? (
+                      <a href={link.url} target="_blank" rel="noopener noreferrer" className={styles.openLink}>
+                        Abrir Telegram y tocar “Iniciar” ›
+                      </a>
+                    ) : (
+                      <small className={styles.muted}>
+                        Mándaselo y que lo abra en su celular con Telegram instalado, luego toque “Iniciar”.
+                      </small>
+                    )}
+                    <Button variant="outline" onClick={copy}>
+                      {copied ? 'Copiado' : 'Copiar enlace'}
+                    </Button>
                   </div>
-                  <small className={styles.unit}>
-                    Creado {when(p.createdAt)} · {p.expiresAt ? `vence a las ${when(p.expiresAt)}` : 'no vence, sirve una sola vez'}
-                  </small>
-                  <Button variant="outline" disabled={busy} onClick={() => revoke(p)}>
-                    Anular
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
+                ) : null}
+              </section>
 
-        <section className={styles.card}>
-          <p className={styles.label}>{isAdmin ? 'Chats conectados' : 'Mi chat conectado'}</p>
-          {contacts.length ? (
-            <ul className={styles.items}>
-              {contacts.map((c) => (
-                <li key={c.id} className={styles.item}>
-                  <div className={styles.itemHead}>
-                    <span>{c.userName}</span>
-                  </div>
-                  <small className={styles.unit}>
-                    Telegram{c.displayName ? ` de ${c.displayName}` : ''} · conectado {when(c.createdAt)} · último
-                    mensaje {when(c.lastSeenAt)}
-                  </small>
-                  <Button variant="outline" disabled={busy} onClick={() => disconnect(c)}>
-                    Desconectar
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.empty}>Todavía no hay chats conectados.</p>
-          )}
-        </section>
+              {isAdmin && pending.length ? (
+                <section className={styles.card}>
+                  <h2 className={styles.cardTitle}>Enlaces sin usar</h2>
+                  <ul className={styles.rows}>
+                    {pending.map((p) => (
+                      <li key={p.code} className={styles.row}>
+                        <span className={styles.rowText}>
+                          <b>{p.userName}</b>
+                          <small>
+                            Creado {when(p.createdAt)} · {p.expiresAt ? `vence a las ${when(p.expiresAt)}` : 'no vence, sirve una sola vez'}
+                          </small>
+                        </span>
+                        <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => revoke(p)}>
+                          Anular
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+
+          <section className={`${styles.card} ${styles.column}`}>
+            <h2 className={styles.cardTitle}>{isAdmin ? 'Chats conectados' : 'Mi chat conectado'}</h2>
+            {contacts.length ? (
+              <ul className={styles.rows}>
+                {contacts.map((c) => (
+                  <li key={c.id} className={styles.row}>
+                    <span className={styles.rowText}>
+                      <b>{c.userName}</b>
+                      <small>
+                        Telegram{c.displayName ? ` de ${c.displayName}` : ''} · conectado {when(c.createdAt)} · último
+                        mensaje {when(c.lastSeenAt)}
+                      </small>
+                    </span>
+                    <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => disconnect(c)}>
+                      Desconectar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className={styles.empty}>Todavía no hay chats conectados.</p>
+            )}
+          </section>
+        </div>
       </main>
       <BottomNav userRole={user.role} />
     </>
