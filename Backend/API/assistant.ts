@@ -44,6 +44,11 @@ export function hasGroqKey(): boolean {
   return Boolean(process.env.GROQ_API_KEY?.trim())
 }
 
+/** ¿Hay clave de Gemini? (el texto lo interpreta Gemini y Groq queda de respaldo) */
+export function hasGeminiKey(): boolean {
+  return geminiKey() !== null
+}
+
 function groqKey(): string {
   const key = process.env.GROQ_API_KEY?.trim()
   if (!key) {

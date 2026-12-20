@@ -96,6 +96,9 @@
   --leading-normal: 1.5;
   --leading-relaxed: 1.75;
   
+  /* Menú lateral de la computadora */
+  --sidebar-width: 248px;
+
   /* Touch Targets (Mobile) */
   --touch-target: 44px;
   --touch-target-lg: 48px;
@@ -213,7 +216,7 @@ select:focus {
   outline: none;
   border-color: var(--border-focus);
   border-width: 3px;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15);
+  box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.18); /* ámbar, como el borde */
 }
 
 input:disabled,
@@ -271,13 +274,21 @@ body {
   -moz-text-size-adjust: 100%;
   -ms-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  /* Espacio para bottom nav en móvil */
+}
+
+/* Espacio para la barra de abajo del celular, solo en pantallas que la tienen */
+body:has([data-bottom-nav]) {
   padding-bottom: 80px;
 }
 
 @media (min-width: 1024px) {
-  body {
+  body:has([data-bottom-nav]) {
     padding-bottom: 0;
+  }
+
+  /* Las pantallas con menú lateral dejan su espacio a la izquierda */
+  body:has([data-sidebar]) {
+    padding-left: var(--sidebar-width);
   }
 }
 

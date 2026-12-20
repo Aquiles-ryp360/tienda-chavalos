@@ -67,15 +67,30 @@ export function moreSections(role: string): NavSection[] {
   return sections
 }
 
+/**
+ * Menú lateral de la computadora: los botones principales y, debajo, los mismos
+ * grupos de "Más" a la vista (en la computadora no hace falta el botón Más).
+ */
+export function sidebarSections(role: string): NavSection[] {
+  return [
+    { title: '', items: mainNav().filter((i) => i.href !== MORE_HREF) },
+    ...moreSections(role),
+  ]
+}
+
+/** ¿Este enlace corresponde a la página abierta? Inicio y Asistente solo en su página exacta */
+export function isLinkActive(href: string, pathname: string): boolean {
+  // El asistente tiene subpáginas que van aparte (Telegram, observaciones) y /dashboard/acceso es de Dueños
+  if (href === '/asistente' || href === '/dashboard') return pathname === href
+  return matches(href, pathname)
+}
+
 /** ¿Este botón corresponde a la página abierta? "Más" se marca en las páginas que viven dentro de Más */
 export function isNavActive(item: NavItem, pathname: string, role: string): boolean {
   if (item.href === MORE_HREF) {
     return pathname === MORE_HREF || moreSections(role).some((s) => s.items.some((i) => matches(i.href, pathname)))
   }
-  // El asistente tiene subpáginas que viven en Más (Telegram, observaciones)
-  if (item.href === '/asistente') return pathname === '/asistente'
-  if (item.href === '/dashboard') return pathname === '/dashboard'
-  return matches(item.href, pathname)
+  return isLinkActive(item.href, pathname)
 }
 
 const matches = (href: string, pathname: string) => pathname === href || pathname.startsWith(`${href}/`)

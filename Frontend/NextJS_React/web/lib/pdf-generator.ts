@@ -3,6 +3,7 @@ import autoTable, { type Table } from 'jspdf-autotable'
 import { amountInWordsPEN, formatMoneyPEN } from './format-money'
 import { BRAND_SYMBOL_PNG, BRAND_SYMBOL_RATIO } from './brand-logo'
 import { BUSINESS_INFO, BUSINESS_PHONES_TEXT, RECEIPT_DISCLAIMER, RECEIPT_TITLE } from './business-info'
+import { paymentLabel } from '@backend/API/sales-summary'
 
 /**
  * Datos de la venta para generar PDF
@@ -131,12 +132,6 @@ const BRAND = {
   soft: [246, 248, 249] as [number, number, number],
   line: [221, 226, 230] as [number, number, number],
   muted: [110, 122, 130] as [number, number, number],
-}
-
-/** "EFECTIVO" → "Efectivo" */
-function paymentLabel(method: string | null | undefined): string {
-  const m = (method ?? '').trim().toLowerCase()
-  return m ? m.charAt(0).toUpperCase() + m.slice(1) : ''
 }
 
 /** Solo los datos que tienen algo (así no se llena la boleta de "S/N") */

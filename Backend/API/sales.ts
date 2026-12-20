@@ -3,6 +3,7 @@ import type { Sale, ProductPresentation } from '@web/lib/db'
 import { PaymentMethod, StockMovementType, ProductUnit, Prisma, UserRole } from '@web/lib/db'
 import type { ReceiptFields } from './receipt-fields'
 import { isAdminRole } from './roles'
+import { summarizeSales, type SalesSummary } from './sales-summary'
 
 const QUANTITY_EPSILON = 1e-9
 
@@ -632,4 +633,46 @@ export async function listSales(options: {
   ])
 
   return { sales, total }
+}
+
+/**
+ * Resumen de las ventas de un rango (normalmente un día): total, formas de pago,
+ * ventas por hora y lo más vendido. El cálculo está en sales-summary.ts.
+ */
+export async function getSalesSummary(options: {
+  userId?: string
+  startDate: Date
+  endDate: Date
+}): Promise<SalesSummary> {
+  const where: Prisma.SaleWhereInput = {
+    createdAt: { gte: options.startDate, lte: options.endDate },
+    ...(options.userId ? { userId: options.userId } : {}),
+  }
+
+  const [sales, items] = await Promise.all([
+    prisma.sale.findMany({
+      where,
+      select: { createdAt: true, paymentMethod: true, total: true },
+    }),
+    prisma.saleItem.findMany({
+      where: { sale: where },
+      select: {
+        productId: true,
+        baseQty: true,
+        subtotal: true,
+        product: { select: { name: true, unit: true } },
+      },
+    }),
+  ])
+
+  return summarizeSales(
+    sales.map((s) => ({ createdAt: s.createdAt, paymentMethod: s.paymentMethod, total: Number(s.total) })),
+    items.map((it) => ({
+      productId: it.productId,
+      productName: it.product.name,
+      unit: it.product.unit,
+      qty: Number(it.baseQty),
+      subtotal: Number(it.subtotal),
+    }))
+  )
 }

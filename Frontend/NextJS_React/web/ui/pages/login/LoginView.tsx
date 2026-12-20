@@ -47,18 +47,25 @@ export function LoginView() {
 
   return (
     <div className={styles.container}>
-      <div className={styles.card}>
-        <div className={styles.header}>
-          <img src="/brand/chavalos-logo.png" alt="Ferretería Chavalos" width={150} height={168} className={styles.logo} />
-          <h1 className={styles.srOnly}>Ferretería Chavalos</h1>
-          <p className={styles.subtitle}>Acceso al sistema</p>
-        </div>
+      {/* Lado oscuro con la marca (arriba en el celular, a la izquierda en la computadora) */}
+      <section className={styles.brandSide}>
+        <span className={styles.brandMark} aria-hidden>
+          <img src="/brand/chavalos-simbolo.png" alt="" width={44} height={44} />
+        </span>
+        <h1 className={styles.brandTitle}>
+          Ferretería <span>Chavalos</span>
+        </h1>
+        <p className={styles.brandText}>Panel de la tienda: ventas, productos y llegadas.</p>
+      </section>
+
+      <section className={styles.card} aria-label="Entrar">
+        <h2 className={styles.cardTitle}>Entrar</h2>
 
         {/* Error de OAuth — Auth.js agrega ?error=ErrorCode a la URL */}
         {oauthError && (
-          <div className={styles.error}>
+          <div className={styles.error} role="alert">
             {oauthError === 'AccessDenied'
-              ? 'Tu cuenta de Google no está autorizada. Contacta al administrador.'
+              ? 'Tu cuenta de Google no está autorizada. Pide acceso al dueño de la tienda.'
               : oauthError === 'Configuration'
               ? 'Error de configuración OAuth. Verifica las credenciales de Google.'
               : oauthError === 'OAuthCallback' || oauthError === 'OAuthCallbackError'
@@ -75,17 +82,14 @@ export function LoginView() {
           onClick={() => {
             setGoogleLoading(true)
             // signIn de next-auth/react maneja el CSRF token automáticamente.
-            // No requiere SessionProvider, funciona en cualquier Client Component.
             signIn('google', { callbackUrl: '/dashboard' })
           }}
         >
           {googleLoading ? (
-            <span style={{ display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ animation: 'spin 1s linear infinite' }}>
-                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-              </svg>
-              Conectando...
-            </span>
+            <>
+              <span className={styles.spinner} aria-hidden />
+              Conectando…
+            </>
           ) : (
             <>
               <svg className={styles.googleIcon} viewBox="0 0 24 24" aria-hidden="true">
@@ -94,56 +98,51 @@ export function LoginView() {
                 <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
               </svg>
-              Continuar con Google
+              Entrar con Google
             </>
           )}
         </button>
 
-        {/* Divisor */}
-        <div className={styles.divider}>
-          <span>o ingresa con tu usuario</span>
-        </div>
+        {/* Usuario y contraseña: plegado, casi todos entran con Google */}
+        <details className={styles.manual} open={!!error}>
+          <summary className={styles.manualSummary}>Entrar con usuario y contraseña</summary>
+          <form onSubmit={handleSubmit} className={styles.form}>
+            {error && <div className={styles.error} role="alert">{error}</div>}
 
-        <form onSubmit={handleSubmit} className={styles.form}>
-          {error && <div className={styles.error}>{error}</div>}
+            <div className={styles.formGroup}>
+              <label className={styles.label} htmlFor="login-usuario">Usuario</label>
+              <input
+                id="login-usuario"
+                type="text"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className={styles.input}
+                required
+              />
+            </div>
 
-          <div className={styles.formGroup}>
-            <label className={styles.label}>Usuario</label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className={styles.input}
-              required
-              autoFocus
-            />
-          </div>
+            <div className={styles.formGroup}>
+              <label className={styles.label} htmlFor="login-clave">Contraseña</label>
+              <input
+                id="login-clave"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={styles.input}
+                required
+              />
+            </div>
 
-          <div className={styles.formGroup}>
-            <label className={styles.label}>Contraseña</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={styles.input}
-              required
-            />
-          </div>
+            <Button type="submit" variant="primary" disabled={loading} className={styles.submitButton}>
+              {loading ? 'Entrando…' : 'Entrar'}
+            </Button>
+          </form>
+        </details>
 
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={loading}
-            className={styles.submitButton}
-          >
-            {loading ? 'Ingresando...' : 'Iniciar Sesión'}
-          </Button>
-        </form>
-
-        <div className={styles.footer}>
-          <p>Solo cuentas autorizadas pueden acceder</p>
-        </div>
-      </div>
+        <p className={styles.footer}>Solo pueden entrar las personas que el dueño agregó.</p>
+      </section>
     </div>
   )
 }

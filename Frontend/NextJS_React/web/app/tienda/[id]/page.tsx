@@ -4,12 +4,8 @@ import { formatMoneyPEN } from '@/lib/format-money'
 import type { Metadata } from 'next'
 import { prisma } from '@/lib/prisma'
 import styles from '../tienda.module.css'
+import { unitName } from '@backend/API/catalog-report'
 import { ForumSection } from './ForumSection'
-
-// Precio en soles, con el mismo formato que el resto de la app (S/ 0.00)
-function formatPrice(price: unknown): string {
-  return formatMoneyPEN(Number(price))
-}
 
 // Metadata dinámica para SEO
 export async function generateMetadata({
@@ -63,7 +59,7 @@ export default async function ProductoPage({
           ← Volver al catálogo
         </Link>
 
-        <p className={styles.productSku}>SKU: {product.sku}</p>
+        <p className={styles.productSku}>Código {product.sku}</p>
         <h1 className={styles.productName}>{product.name}</h1>
 
         {product.description && (
@@ -71,34 +67,20 @@ export default async function ProductoPage({
         )}
 
         <div className={styles.productMeta}>
-          <span className={styles.productPrice}>{formatPrice(product.price)}</span>
-          <span className={styles.productUnit}>por {product.unit.toLowerCase()}</span>
+          <span className={styles.productPrice}>{formatMoneyPEN(Number(product.price))}</span>
+          <span className={styles.productUnit}>por {unitName(product.unit, 1)}</span>
         </div>
 
         {/* Presentaciones adicionales */}
         {product.presentations.length > 0 && (
-          <div style={{ marginTop: '1rem' }}>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
-              Presentaciones disponibles:
-            </p>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div className={styles.presentations}>
+            <p className={styles.presentationsLabel}>También se vende por:</p>
+            <div className={styles.presentationList}>
               {product.presentations.map(p => (
-                <span
-                  key={p.id}
-                  style={{
-                    fontSize:     '0.8rem',
-                    background:   'var(--bg-alt)',
-                    border:       '1px solid var(--border)',
-                    borderRadius: 'var(--radius)',
-                    padding:      '0.2rem 0.6rem',
-                    color:        'var(--text-secondary)',
-                  }}
-                >
+                <span key={p.id} className={styles.presentationChip}>
                   {p.name}
                   {p.priceOverride && (
-                    <strong style={{ marginLeft: '0.4rem', color: 'var(--success)' }}>
-                      {formatPrice(p.priceOverride)}
-                    </strong>
+                    <strong className={styles.presentationPrice}>{formatMoneyPEN(Number(p.priceOverride))}</strong>
                   )}
                 </span>
               ))}

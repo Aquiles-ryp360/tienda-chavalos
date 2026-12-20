@@ -88,29 +88,14 @@ export function PagosView({ user }: PagosViewProps) {
       <Header user={user} />
       <main className={styles.page}>
         <div className={styles.header}>
-          <div>
-            <div className={styles.title}>Pagos</div>
-            <div className={styles.subtitle}>
-              Muestra rápida para el cliente: escanea el QR o copia los datos.
-            </div>
-          </div>
+          <h1 className={styles.title}>Pagos y Yape</h1>
+          <p className={styles.subtitle}>Para mostrarle al cliente: que escanee el QR o le mandas los datos de la cuenta.</p>
         </div>
 
         <div className={styles.cards}>
           <div className={styles.card}>
-            <div className={styles.cardTitle}>QR Yape</div>
-            <div
-              className={styles.qrWrapper}
-              role="button"
-              tabIndex={0}
-              onClick={() => setQrOpen(true)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  setQrOpen(true)
-                }
-              }}
-            >
+            <h2 className={styles.cardTitle}>QR de Yape</h2>
+            <button type="button" className={styles.qrWrapper} onClick={() => setQrOpen(true)} aria-label="Ampliar el QR de Yape">
               <Image
                 src="/payments/yape-qr.jpeg"
                 alt="QR Yape Ferretería Chavalos"
@@ -121,12 +106,12 @@ export function PagosView({ user }: PagosViewProps) {
                 className={styles.qrImage}
                 priority
               />
-            </div>
-            <div className={styles.qrHint}>Toca para ampliar.</div>
+            </button>
+            <div className={styles.qrHint}>Toca el QR para verlo en grande.</div>
           </div>
 
           <div className={styles.card}>
-            <div className={styles.cardTitle}>Cuenta BCP (S/.)</div>
+            <h2 className={styles.cardTitle}>Cuenta BCP (S/)</h2>
             <div className={styles.dataRow}>
               <span className={styles.label}>Número de cuenta</span>
               <span className={styles.value}>{PAYMENT_INFO.accountBcp}</span>
@@ -135,12 +120,12 @@ export function PagosView({ user }: PagosViewProps) {
               <span className={styles.label}>CCI</span>
               <span className={styles.value}>{PAYMENT_INFO.cci}</span>
             </div>
-            <div className={styles.dataRow} style={{ gap: '12px' }}>
+            <div className={styles.buttonsStack}>
               <button className={styles.primaryBtn} onClick={() => setShareOpen(true)}>
-                📤 Compartir por WhatsApp
+                Enviar por WhatsApp
               </button>
               <button className={styles.secondaryBtn} onClick={handleCopy}>
-                📋 Copiar datos
+                Copiar datos
               </button>
               {copyStatus === 'copied' && <span className={styles.copyOk}>Copiado</span>}
               {copyStatus === 'error' && <span className={styles.copyError}>No se pudo copiar</span>}
@@ -148,7 +133,7 @@ export function PagosView({ user }: PagosViewProps) {
           </div>
 
           <div className={styles.card}>
-            <div className={styles.cardTitle}>Instrucciones</div>
+            <h2 className={styles.cardTitle}>Para el cliente</h2>
             <div className={styles.dataRow}>
               <span className={styles.label}>1.</span>
               <span className={styles.value}>Escanea el QR o copia la cuenta.</span>
@@ -190,7 +175,9 @@ export function PagosView({ user }: PagosViewProps) {
               aria-label="Cerrar imagen QR"
               onClick={() => setQrOpen(false)}
             >
-              ×
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
             </button>
             <Image
               src="/payments/yape-qr.jpeg"

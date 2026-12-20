@@ -317,107 +317,22 @@
   vertical-align: middle;
 }
 
-/* Table Cell Styles */
-.skuCell {
-  font-weight: var(--font-semibold);
-}
-
-.skuBadge {
-  display: inline-block;
-  background: var(--bg-alt);
-  color: var(--text);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius);
-  font-weight: var(--font-semibold);
-  font-size: var(--font-sku, var(--font-xs));
-  font-variant-numeric: tabular-nums;
-}
-
+/* Celdas de la tabla (la computadora las ajusta abajo) */
 .nameCell {
   font-weight: var(--font-medium);
-  max-width: 250px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.unitCell {
-  color: var(--text-secondary);
-  font-weight: var(--font-medium);
-  font-size: var(--font-xs);
-  text-transform: uppercase;
 }
 
 .priceCell {
-  text-align: right;
   font-weight: var(--font-semibold);
-  color: var(--primary);
-}
-
-.currencyValue {
-  display: inline-block;
-  background: var(--primary-bg);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-sku, var(--font-sm));
-  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
 .stockCell {
-  text-align: center;
   font-weight: var(--font-semibold);
-}
-
-.stockCell .stockWarning {
-  color: var(--warning);
-  font-weight: var(--font-bold);
 }
 
 .minStockCell {
-  text-align: center;
   color: var(--text-secondary);
-  font-size: var(--font-sm);
-}
-
-.statusCell {
-  text-align: center;
-}
-
-/* Badge Styles */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius);
-  font-size: var(--font-xs);
-  font-weight: var(--font-semibold);
-  text-align: center;
-  white-space: nowrap;
-  letter-spacing: 0.025em;
-}
-
-.stockDot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.badgeSuccess {
-  background: var(--success-light);
-  color: #065f46;
-}
-
-.badgeWarning {
-  background: var(--warning-light);
-  color: #92400e;
-}
-
-.badgeDanger {
-  background: var(--danger-light);
-  color: #991b1b;
 }
 
 /* Actions */
@@ -434,6 +349,7 @@
 .actionBtn {
   background: none;
   border: none;
+  color: var(--text-secondary);
   cursor: pointer;
   font-size: var(--font-xl);
   padding: var(--space-2);
@@ -447,8 +363,8 @@
 }
 
 .actionBtn:hover {
-  transform: scale(1.1);
   background: var(--bg-alt);
+  color: var(--text);
 }
 
 .actionBtn:active {
@@ -462,6 +378,7 @@
 
 .actionBtnDanger:hover {
   background: var(--danger-light);
+  color: #991b1b;
 }
 
 /* ============================================
@@ -1378,4 +1295,218 @@
 
 .sheetClose {
   color: var(--text-secondary);
+}
+
+/* ============================================
+   COMPUTADORA (etapa 3): filtros, tabla y ficha al costado.
+   En celular y tableta no cambia nada.
+   ============================================ */
+.filterChips {
+  display: none;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .pageTitle {
+    font-family: var(--font-display);
+    font-size: 2.75rem;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+    line-height: 1;
+  }
+
+  .searchSection {
+    max-width: 640px;
+  }
+
+  .filterChips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 16px;
+  }
+
+  .filterChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--text);
+    font-weight: 700;
+    font-size: 0.9375rem;
+    cursor: pointer;
+  }
+
+  .filterChip:hover {
+    border-color: var(--primary);
+  }
+
+  .filterChipActive {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--on-ink);
+  }
+
+  .filterCount {
+    min-width: 24px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    text-align: center;
+  }
+
+  .filterChipActive .filterCount {
+    background: rgba(251, 191, 36, 0.2);
+    color: var(--accent-on-ink);
+  }
+
+  .tableWrapper {
+    border-radius: 10px;
+    box-shadow: none;
+  }
+
+  .productsTable thead {
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .productsTable th {
+    padding: 12px 16px;
+    font-size: 0.75rem;
+  }
+
+  .productsTable td {
+    padding: 12px 16px;
+    font-size: 0.9375rem;
+  }
+
+  .tableRow {
+    cursor: pointer;
+  }
+
+  .tableRow:hover,
+  .tableRowActive {
+    background-color: #fffbeb;
+  }
+
+  .tableRow:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+
+  .numCol {
+    text-align: right;
+  }
+
+  .productsTable th.numCol {
+    text-align: right;
+  }
+
+  .nameCell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .nameText {
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .nameSku {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+  }
+
+  .priceCell {
+    font-family: var(--font-display);
+    font-size: 1.375rem !important;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .minStockCell {
+    color: var(--text-secondary);
+  }
+
+  .statusBadge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .badge_ok {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .badge_low {
+    background: var(--primary-bg);
+    color: var(--primary-hover);
+  }
+
+  .badge_out {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .badge_inactive {
+    background: var(--bg);
+    color: var(--text-secondary);
+  }
+
+  .actionsCol {
+    width: 96px;
+  }
+
+  .tableEmpty {
+    text-align: center;
+    color: var(--text-secondary);
+    padding: 32px 16px !important;
+  }
+
+  /* La ficha sale al costado derecho, como en Ventas */
+  .sheetOverlay {
+    align-items: stretch;
+    justify-content: flex-end;
+    background: rgba(28, 25, 23, 0.25);
+  }
+
+  .sheet {
+    max-width: 420px;
+    height: 100%;
+    border-radius: 0;
+    padding: 28px 24px;
+    overflow-y: auto;
+    box-shadow: -8px 0 30px rgba(28, 25, 23, 0.18);
+  }
+
+  .sheetHandle {
+    display: none;
+  }
+
+  .sheetTitle {
+    font-family: var(--font-display);
+    font-size: 1.875rem;
+    text-transform: uppercase;
+    line-height: 1.05;
+  }
 }
