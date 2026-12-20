@@ -92,7 +92,7 @@ export function ForumSection({ productId }: { productId: string }) {
   return (
     <section className={styles.forumSection}>
       <div className={styles.forumHeader}>
-        <h2 className={styles.forumTitle}>💬 Comentarios y preguntas</h2>
+        <h2 className={styles.forumTitle}>Preguntas y comentarios</h2>
         {!loading && (
           <span className={styles.forumCount}>{posts.length}</span>
         )}
@@ -119,8 +119,8 @@ export function ForumSection({ productId }: { productId: string }) {
           maxLength={500}
           required
         />
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+        <div className={styles.forumFormFoot}>
+          <span className={styles.forumCounter}>
             {content.length}/500
           </span>
           <button type="submit" className={styles.forumSubmit} disabled={posting}>

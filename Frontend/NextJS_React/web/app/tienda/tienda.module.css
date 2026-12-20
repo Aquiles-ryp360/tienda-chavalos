@@ -8,12 +8,11 @@
 
 /* ===== HEADER ===================================================== */
 .header {
-  background: #fff;
-  border-bottom: 2px solid var(--primary);
+  background: var(--ink);
+  border-bottom: 3px solid var(--accent-on-ink);
   position: sticky;
   top: 0;
   z-index: 100;
-  box-shadow: var(--shadow-md);
 }
 
 .headerInner {
@@ -47,16 +46,19 @@
 }
 
 .logoName {
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.2;
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--on-ink);
+  line-height: 1.05;
 }
 
 .logoTagline {
   font-size: 0.8125rem;
-  color: var(--text-secondary);
-  line-height: 1;
+  color: var(--on-ink-muted);
+  line-height: 1.2;
 }
 
 .nav {
@@ -66,19 +68,19 @@
 }
 
 .navLink {
-  font-size: 0.82rem;
-  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--accent-on-ink);
   text-decoration: none;
-  padding: 0.35rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: 0.5rem 1rem;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 8px;
   transition: background 0.15s, color 0.15s;
 }
 
 .navLink:hover {
-  background: var(--primary-bg);
-  color: var(--primary);
-  border-color: var(--primary);
+  background: var(--accent-on-ink);
+  color: var(--ink);
 }
 
 /* ===== MAIN ======================================================= */
@@ -92,8 +94,8 @@
 
 /* ===== FOOTER ===================================================== */
 .footer {
-  background: var(--text);
-  color: var(--bg-alt);
+  background: var(--ink);
+  color: var(--on-ink-muted);
   text-align: center;
   padding: 1rem;
   font-size: 0.8125rem;
@@ -101,10 +103,14 @@
 
 /* ===== CATALOG PAGE =============================================== */
 .pageTitle {
-  font-size: 1.5rem;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 2.25rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  line-height: 1;
   color: var(--text);
-  margin: 0 0 0.25rem;
+  margin: 0 0 0.35rem;
 }
 
 .pageSubtitle {
@@ -121,6 +127,7 @@
 
 .searchInput {
   flex: 1;
+  min-height: 48px;
   padding: 0.65rem 1rem;
   border: 1.5px solid var(--border);
   border-radius: var(--radius);
@@ -133,7 +140,7 @@
 
 .searchInput:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
 }
 
 .searchInput::placeholder {
@@ -150,7 +157,7 @@
 .card {
   background: #fff;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
   padding: 1rem;
   text-decoration: none;
   color: inherit;
@@ -164,14 +171,14 @@
 .card:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
-  border-color: var(--primary-light);
+  border-color: var(--primary);
 }
 
 .cardSku {
-  font-size: var(--font-sku);
+  font-size: 0.75rem;
   color: var(--text-muted);
-  font-family: monospace;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .cardName {
@@ -205,35 +212,23 @@
 }
 
 .cardPrice {
-  font-size: var(--font-price);
+  font-family: var(--font-display);
+  font-size: 1.75rem;
   font-weight: 700;
-  color: var(--success);
+  line-height: 1;
+  color: var(--text);
 }
 
 .cardUnit {
   font-size: 0.8125rem;
-  color: var(--text-muted);
-  background: var(--bg-alt);
-  padding: 0.15rem 0.45rem;
-  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
 }
 
 .cardForumBadge {
   font-size: 0.8125rem;
-  color: var(--info);
+  font-weight: 700;
+  color: var(--primary);
   margin-top: 0.1rem;
-}
-
-/* ===== EMPTY STATE ================================================ */
-.empty {
-  text-align: center;
-  padding: 4rem 1rem;
-  color: var(--text-secondary);
-}
-
-.empty p:first-child {
-  font-size: 2.5rem;
-  margin: 0 0 0.5rem;
 }
 
 /* ===== LOAD MORE ================================================== */
@@ -265,7 +260,7 @@
 .productHeader {
   background: #fff;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
   padding: 1.5rem;
   margin-bottom: 2rem;
   box-shadow: var(--shadow-sm);
@@ -285,15 +280,18 @@
 .backLink:hover { color: var(--primary); }
 
 .productSku {
-  font-size: var(--font-sku);
-  font-family: monospace;
+  font-size: 0.8125rem;
   color: var(--text-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   margin-bottom: 0.25rem;
 }
 
 .productName {
-  font-size: 1.5rem;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 2.25rem;
+  font-weight: 800;
+  text-transform: uppercase;
   color: var(--text);
   margin: 0 0 0.5rem;
   line-height: 1.25;
@@ -314,24 +312,57 @@
 }
 
 .productPrice {
-  font-size: 1.75rem;
+  font-family: var(--font-display);
+  font-size: 2.75rem;
   font-weight: 700;
-  color: var(--success);
+  line-height: 1;
+  color: var(--text);
 }
 
 .productUnit {
-  font-size: 0.85rem;
+  font-size: 0.9375rem;
   color: var(--text-secondary);
-  background: var(--bg-alt);
-  padding: 0.3rem 0.75rem;
-  border-radius: var(--radius);
+}
+
+.presentations {
+  margin-top: 1.25rem;
+}
+
+.presentationsLabel {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  margin: 0 0 0.5rem;
+}
+
+.presentationList {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.presentationChip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.3rem 0.8rem;
+  color: var(--text);
+}
+
+.presentationPrice {
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  color: var(--primary-hover);
 }
 
 /* ===== FORUM ====================================================== */
 .forumSection {
   background: #fff;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
   overflow: hidden;
   box-shadow: var(--shadow-sm);
 }
@@ -345,8 +376,10 @@
 }
 
 .forumTitle {
-  font-size: 1rem;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 800;
+  text-transform: uppercase;
   color: var(--text);
   margin: 0;
 }
@@ -387,7 +420,7 @@
 
 .forumInput:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
 }
 
 .forumInput::placeholder { color: var(--text-muted); }
@@ -401,15 +434,28 @@
   box-sizing: border-box;
 }
 
+.forumFormFoot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.forumCounter {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
 .forumSubmit {
   align-self: flex-end;
+  min-height: 44px;
+  font-weight: 700;
   padding: 0.55rem 1.25rem;
   background: var(--primary);
   color: #fff;
   border: none;
   border-radius: var(--radius);
   font-size: 0.875rem;
-  font-weight: 500;
   cursor: pointer;
   transition: background 0.15s;
 }
